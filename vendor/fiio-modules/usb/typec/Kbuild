@@ -1,1 +1,2 @@
 obj-m += fusb302/
+obj-m += aw35615/
