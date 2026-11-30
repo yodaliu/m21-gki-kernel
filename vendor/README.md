@@ -158,26 +158,61 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
 
 ### 限制
 
-- 36 個 FiiO/Quectel 私有模組沒有公開原始碼，全部已依 Ghidra 反編譯和原廠 DWARF 重寫，24 個建出來與原廠 IDENTICAL、7 個 CLOSE、5 個 DIFFERENT：
-  - 共用模組 `fiio_primary_modules`（裝置／sysfs 屬性註冊、notifier、I2C／regmap 包裝、DAC 與觸控選擇工具）；
-  - 4 個除錯／測試模組（ADC、GPIO、UART 除錯與 SPI 測試）；
-  - extcon-quec、fiio_snd_soc_dummy_dai、fiio_gpio_key、fiio_sw_hold、fiio_externel_key（外接按鍵配件）、lcd_id、ts_core、fiio_wakeup、led、fiio_underlay_modules、fiio_config（fiioconfig 分區的設定紀錄）。
-  - 音訊鏈：fpga_interface、fpga_audio_interface、cs43198、fiio_headset_jack（IDENTICAL），gw-fpga（Gowin FPGA 載入器）、dac_core_module（CLOSE，邏輯相同，只差少數函式的分支排列或暫存器配置），anolog_board_m21（DIFFERENT，26 個函式中 24 個大小相同）。
-  - 電源：cw221X_fuel_gauge（電量計，CLOSE 21/22）、fiio-charger-manager（CLOSE 51/53）、sgm41510_charger（充電 IC，DIFFERENT 31/33）、power_board_m21（電源板，DIFFERENT 35/37）。四個模組的導出、導入與字串都和原廠相同，cw221X 導出的 `extern_get_cap` CRC 也相同。
-  - 原廠 kernel 的 `enum power_supply_property` 在 68 插入 `POWER_SUPPLY_PROP_CHARGING_ENABLED`，之後的值都比 GKI 大 1。`include/fiio/fiio_power_supply.h` 用原廠的編號。
-  - 原廠的 `struct power_supply_config`（0x30）和 `struct power_supply_desc`（0x60）沒有 `ANDROID_KABI_RESERVE`，GKI 版各多 8 位元組。所以 charger manager 結構在 0x478 之後的位移都差 8，`fiio_charger_manager_probe` 也大 12 位元組。這是 kernel 標頭的差異，模組端無法修正。
-  - gw-fpga 內含 FPGA bitstream，本 repo 不收錄：建置時由 `scripts/extract-gw-fpga-firmware.py` 從原廠 `gw-fpga.ko` 取出並產生標頭。找不到原廠模組時改用全零的 bitstream 建置（只能用於比對）。
-  - Quectel（IDENTICAL）：gpiolib-quectel（GPIO 擴充晶片的統一 gpio 編號與 debugfs `quectel-gpio`）、quectel_cci_driver（camera.ko 註冊 CCI 讀寫函式，供其他驅動使用）、quectel_cci_test（CCI 與 aw95016 gpio 的 debugfs 測試）、q_check_kernel_client（透過 127.0.0.1:9083 對 modem 服務送 AT 指令，檢查 NV 資料或隨機數算出的檢查碼）。這 4 個模組沒有 DWARF，只依反編譯和反組譯重寫；結構和標頭取自原廠 camera.ko 的 DWARF。
-  - Quectel 模組的導出 CRC：
-    - q_check_kernel_client：原廠的 genksyms 沒有為 `quectel_kernel_model_check` 產生 CRC（`__crc_` 是未定義的 weak 符號），重建版用 `#ifndef __GENKSYMS__` 重現。
-    - gpiolib-quectel：11 個中 9 個相同（gpio 參數寫成 `unsigned`，`irq_func` 是 `void (*)(unsigned, void *)`）。`quectel_get_named_gpio`、`quectel_gpio_register_dev` 不同，兩者都會展開 `struct device_node`，推測原廠 kernel 在這條型別鏈上和 GKI 不同。
-    - quectel_cci_driver：9 個中 2 個相同（`quectel_cci_load_result`，以及用 `typedef int (*subdev_probe)(void *)` 的 `quectel_cci_register_subdev`）。另外 7 個含 camera 型別，原廠的 Quectel 標頭應該自帶一份 camera 型別，內容無法從 binary 還原，所以對不上。
-    - quectel_cci_test：`quectel_cci_test_func` 相同。
-    - 原廠 camera.ko 導入這些符號，所以重建的 Quectel 模組不能和原廠 camera.ko 混用。
-  - aw95016（Awinic 16 路 I2C GPIO 擴充晶片，`input/misc/`，CLOSE 46/48）：兩顆晶片（chip_index 2 為 ex2，其餘為 ex3）向 gpiolib-quectel 註冊腳位，並在 debugfs `aw95016_ex2`／`aw95016_ex3` 提供測試檔。結構依原廠 camera.ko 內那份 aw95016.c 的 DWARF。導出的 `extern_gpio_config` CRC 相同。差異只在兩個 debugfs 測試函式的暫存器配置（原廠沒有把兩個分支共同的第一次 I2C 讀取提到分支前）。
-  - fusb302（`usb/typec/fusb302/`，CLOSE 29/30）：以 Rockchip kernel 的 `drivers/mfd/fusb302.c`（f6c3b58，2020-12，加入 sink cap 之前的版本）為基礎，原廠 DWARF 的行號與這一版一致。FiiO 的修改：暫存器存取改用 `fiio_regmap_*`、拿掉 VBUS_EN extcon、充電協定 `charger_protocol_qti module`（power role、VBUS 狀態、cc-only 模式切換）、角色切換時保留 VBUS（`preserve_vbus`）、插拔與 OTG 透過 notifier 通知、sysfs `cc_state`、以 UFP 連上後不進入 PD sink 協商（只清除 `work_continue`，PD 程式碼仍保留；FiiO 的 PD 請求本來也固定為 5V/3A）。差異在大幅內聯的 `fusb302_work_func`：所有呼叫都相同，大多只差暫存器配置；PD sink 選擇電源規格（request）那段的指令也不同，但以 UFP 連上後不進入 PD，所以平常不會執行到。
-  - goodix_gt9xx_ts（`input/touchscreen/goodix_gt9xx_v281_fiio/`，CLOSE 76/78）：以 Goodix 公開的 gt9xx_driver_android V2.8.1 為基礎，gt9xx_update.c 和 goodix_tool.c 與上游逐行相同。FiiO 的修改：ts_core 註冊（`try_to_ping`，探測失敗時延後重試）、6 個按鍵、`inversion-x`、依 version id 選 `goodix,cfg-data-bk%d`／`goodix,cfg-data%d`、hold 開關時丟棄觸控事件、sysfs `gt9xx_gesture_enable`、改由 ts_core 呼叫 suspend／resume（沒有 PM ops）。差異只在 `gtp_get_fw_info` 的暫存器配置（8 bytes）。
-  - hynitron_touch（`input/touchscreen/hynitron_cst/`，DIFFERENT 191/220）：以 Hynitron 公開驅動 V2.21 為基礎，補到原廠的 V2.25 20260320。cst76xx、cst840u、cst923xx 沒有公開原始碼，依反編譯從相近晶片的程式改寫（cst840u、cst76xx 由 cst66xx 改寫，cst923xx 由 cst92xx 改寫並加上 93xx 系列的分頁寫入與晶片表）；cst36xxes、cst8xxT 與核心、sysfs（`hynselftest`）、手勢也依原廠修正。導出、導入與字串都和原廠相同。差異只在暫存器配置、堆疊配置、迴圈展開（cst840u／cst76xx 的 `set_workmode`）和內聯（cst8xxT 的 `set_workmode` 被內聯進 init／resum）。觸控韌體不收錄：建置時由 `scripts/extract-hynitron-firmware.py` 從原廠 `hynitron_touch.ko` 取出，產生 `hyn_chips/*_fw.h`；找不到原廠模組時改用全零的韌體。`MODULE_IMPORT_NS(VFS_internal_...)` 是 5.15.220 的 `kernel_read` 需要的，原廠 5.15.41 沒有。
-  - aw35615_whole（`usb/typec/aw35615/`，DIFFERENT 279/342）：以 Awinic 官方 AW35615 Linux 驅動 v1.7.4（GPL-2.0，Awinic 移植的 onsemi FUSB30x PD 協定堆疊）為基礎，改回原廠較舊的 V1.1.0：拿掉 v1.7.4 新增的延伸訊息（電池容量／狀態、製造商資訊、sink cap ext、revision、source info）、VBUS-only 模式、計時器與 DPM 的 NULL 檢查和多出的 log，加回原廠的振盪器校正 `ProtocolTrimOscFun`、121 項的 PE 狀態名稱表與導出的 `aw_request_pr_swap`／`aw_request_dr_swap`；Port、PortConfig 等結構依原廠 DWARF，Type-C 與 PD 狀態機依反編譯調整。導出、導入相同，2 個導出 CRC 也相同；比對工具列出的字串差異只是 .rodata 內被當成字串的跳躍表位元組。其餘差異主要是內聯（原廠把計時器等函式內聯進呼叫端）和暫存器配置，合計約 900 bytes。
-- `spi_test_driver` 的原廠模組資訊沿用 AD7280A 驅動的作者與描述，重建版照原樣保留。
-- 還原的 FiiO 修改是依反編譯結果重寫的。其中 31 個 FiiO 模組已寫進 vendor_dlkm 在 M21 上實測（結果見 [BUGS.md](BUGS.md)）；除了 camera、Quectel 模組、aw95016 和 mmrm_test_module，其餘重建模組（含全部 Qualcomm 模組）也已同時寫進 vendor_boot 和 vendor_dlkm 實測開機；camera 的重建版仍與原廠不同。寫進裝置前務必備份原廠分區，風險自負。
+36 個 FiiO/Quectel 私有模組沒有公開原始碼，全部依 Ghidra 反編譯和原廠 DWARF 重寫（Quectel 4 個沒有 DWARF，只依反編譯和反組譯重寫，結構和標頭取自原廠 camera.ko 的 DWARF）。比對結果如下，括號內為「相同函式數／總函式數」。除了另外註明的，導出、導入與字串都和原廠相同。
+
+#### IDENTICAL（24 個）
+
+| 模組 | 說明 |
+|---|---|
+| fiio_primary_modules | 共用模組：裝置／sysfs 屬性註冊、notifier、I2C／regmap 包裝、DAC 與觸控選擇工具 |
+| fiio_adc_debug_module、fiio_gpio_debug_module、fiio_uart_debug_module、spi_test_driver | 除錯／測試模組。spi_test_driver 的原廠模組資訊沿用 AD7280A 驅動的作者與描述，照原樣保留 |
+| extcon-quec、fiio_snd_soc_dummy_dai、fiio_gpio_key、fiio_sw_hold、fiio_externel_key、lcd_id、ts_core、fiio_wakeup、led、fiio_underlay_modules、fiio_config | fiio_externel_key 是外接按鍵配件；fiio_config 記錄 fiioconfig 分區的設定 |
+| fpga_interface、fpga_audio_interface、cs43198、fiio_headset_jack | 音訊鏈 |
+| gpiolib-quectel | GPIO 擴充晶片的統一 gpio 編號與 debugfs `quectel-gpio` |
+| quectel_cci_driver | 讓 camera.ko 註冊 CCI 讀寫函式，供其他驅動使用 |
+| quectel_cci_test | CCI 與 aw95016 gpio 的 debugfs 測試 |
+| q_check_kernel_client | 透過 127.0.0.1:9083 對 modem 服務送 AT 指令，檢查 NV 資料或隨機數算出的檢查碼 |
+
+#### CLOSE（7 個）
+
+| 模組 | 基礎 | 差異 |
+|---|---|---|
+| gw-fpga | — | Gowin FPGA 載入器；邏輯相同，只差少數函式的分支排列或暫存器配置 |
+| dac_core_module | — | 同上 |
+| cw221X_fuel_gauge（21/22） | — | 電量計；導出的 `extern_get_cap` CRC 相同 |
+| fiio-charger-manager（51/53） | — | 結構位移差 8（見下方 power_supply 標頭） |
+| aw95016（46/48） | 原廠 camera.ko 內 aw95016.c 的 DWARF | Awinic 16 路 I2C GPIO 擴充，兩顆晶片（chip_index 2 為 ex2，其餘為 ex3）向 gpiolib-quectel 註冊腳位，debugfs `aw95016_ex2`／`aw95016_ex3`。只差兩個 debugfs 測試函式的暫存器配置；`extern_gpio_config` CRC 相同 |
+| fusb302（29/30） | Rockchip `drivers/mfd/fusb302.c` f6c3b58（2020-12，加入 sink cap 之前；原廠 DWARF 行號與此版一致） | 只差大幅內聯的 `fusb302_work_func`：呼叫相同，大多是暫存器配置；PD sink request 那段指令也不同，但以 UFP 連上後不進 PD，平常不會執行 |
+| goodix_gt9xx_ts（76/78） | Goodix gt9xx_driver_android V2.8.1（gt9xx_update.c、goodix_tool.c 與上游逐行相同） | 只差 `gtp_get_fw_info` 的暫存器配置（8 bytes） |
+
+#### DIFFERENT（5 個）
+
+| 模組 | 基礎 | 差異 |
+|---|---|---|
+| anolog_board_m21（24/26） | — | 音訊類比板 |
+| sgm41510_charger（31/33） | — | 充電 IC |
+| power_board_m21（35/37） | — | 電源板 |
+| hynitron_touch（191/220） | Hynitron 公開驅動 V2.21，補到原廠 V2.25 20260320；cst76xx、cst840u 由 cst66xx 改寫，cst923xx 由 cst92xx 改寫並加上 93xx 分頁寫入與晶片表 | 暫存器與堆疊配置、迴圈展開（cst840u／cst76xx 的 `set_workmode`）、內聯（cst8xxT 的 `set_workmode` 內聯進 init／resum） |
+| aw35615_whole（279/342） | Awinic AW35615 Linux 驅動 v1.7.4（GPL-2.0，移植自 onsemi FUSB30x PD 堆疊），改回原廠 V1.1.0 | 主要是內聯（原廠把計時器等函式內聯進呼叫端）和暫存器配置，約 900 bytes；比對工具列出的字串差異只是 .rodata 裡的跳躍表位元組。2 個導出 CRC 相同 |
+
+#### FiiO 修改重點
+
+- **fusb302**：暫存器存取改用 `fiio_regmap_*`、拿掉 VBUS_EN extcon、充電協定 `charger_protocol_qti module`（power role、VBUS 狀態、cc-only 模式切換）、角色切換時保留 VBUS（`preserve_vbus`）、插拔與 OTG 透過 notifier 通知、sysfs `cc_state`、以 UFP 連上後不進入 PD sink 協商（只清除 `work_continue`，PD 程式碼仍保留；FiiO 的 PD 請求本來也固定為 5V/3A）。
+- **goodix_gt9xx_ts**：ts_core 註冊（`try_to_ping`，探測失敗時延後重試）、6 個按鍵、`inversion-x`、依 version id 選 `goodix,cfg-data-bk%d`／`goodix,cfg-data%d`、hold 開關時丟棄觸控事件、sysfs `gt9xx_gesture_enable`、改由 ts_core 呼叫 suspend／resume（沒有 PM ops）。
+- **hynitron_touch**：cst36xxes、cst8xxT 與核心、sysfs（`hynselftest`）、手勢依原廠修正。`MODULE_IMPORT_NS(VFS_internal_...)` 是 5.15.220 的 `kernel_read` 需要的，原廠 5.15.41 沒有。
+- **aw35615_whole**：拿掉 v1.7.4 新增的延伸訊息（電池容量／狀態、製造商資訊、sink cap ext、revision、source info）、VBUS-only 模式、計時器與 DPM 的 NULL 檢查和多出的 log；加回原廠的振盪器校正 `ProtocolTrimOscFun`、121 項的 PE 狀態名稱表與導出的 `aw_request_pr_swap`／`aw_request_dr_swap`。Port、PortConfig 等結構依原廠 DWARF，Type-C 與 PD 狀態機依反編譯調整。
+
+#### 其他限制
+
+- **power_supply 標頭**：原廠 kernel 的 `enum power_supply_property` 在 68 插入 `POWER_SUPPLY_PROP_CHARGING_ENABLED`，之後的值都比 GKI 大 1，`include/fiio/fiio_power_supply.h` 用原廠的編號。原廠的 `struct power_supply_config`（0x30）和 `struct power_supply_desc`（0x60）沒有 `ANDROID_KABI_RESERVE`，GKI 版各多 8 位元組，所以 charger manager 結構在 0x478 之後的位移都差 8，`fiio_charger_manager_probe` 也大 12 位元組。這是 kernel 標頭的差異，模組端無法修正。
+- **韌體不收錄**：gw-fpga 的 FPGA bitstream 和 hynitron_touch 的觸控韌體都不在本 repo，建置時由 `scripts/extract-gw-fpga-firmware.py`、`scripts/extract-hynitron-firmware.py` 從原廠模組取出並產生標頭；找不到原廠模組時改用全零的資料建置（只能用於比對）。
+- **Quectel 導出 CRC**（原廠 camera.ko 導入這些符號，所以重建的 Quectel 模組不能和原廠 camera.ko 混用）：
+
+  | 模組 | 相同 | 說明 |
+  |---|---|---|
+  | q_check_kernel_client | — | 原廠 genksyms 沒有為 `quectel_kernel_model_check` 產生 CRC（`__crc_` 是未定義的 weak 符號），重建版用 `#ifndef __GENKSYMS__` 重現 |
+  | gpiolib-quectel | 9/11 | gpio 參數寫成 `unsigned`，`irq_func` 是 `void (*)(unsigned, void *)`。`quectel_get_named_gpio`、`quectel_gpio_register_dev` 不同，兩者都會展開 `struct device_node`，推測原廠 kernel 在這條型別鏈上和 GKI 不同 |
+  | quectel_cci_driver | 2/9 | `quectel_cci_load_result`，以及用 `typedef int (*subdev_probe)(void *)` 的 `quectel_cci_register_subdev`。另外 7 個含 camera 型別，原廠 Quectel 標頭應該自帶一份，內容無法從 binary 還原 |
+  | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
+
+- **上機實測**：還原的 FiiO 修改是依反編譯結果重寫的。31 個 FiiO 模組已寫進 vendor_dlkm 在 M21 上實測（結果見 [BUGS.md](BUGS.md)）；除了 camera、Quectel 模組、aw95016 和 mmrm_test_module，其餘重建模組（含全部 Qualcomm 模組）也已同時寫進 vendor_boot 和 vendor_dlkm 實測開機；camera 的重建版仍與原廠不同。寫進裝置前務必備份原廠分區，風險自負。
