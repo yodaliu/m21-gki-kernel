@@ -13,6 +13,8 @@
 
 最終版已**寫入 slot `_a` 的 boot 分區**，寫入前已先備份原本的 boot 分區。寫入後再確認：Wi‑Fi 連線、藍牙配對與連線也都正常。
 
+2026-11-30 加入 gpio_keys 補丁後的版本：播放/暫停按一次就動作，上一首、下一首、音量鍵和 HOLD 開關都正常，310 個模組照常載入。
+
 **尚未驗證**：休眠喚醒、長時間播放。
 
 ---
@@ -51,7 +53,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`** |
 | 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
-| 最終成品 | `5.15.220-m21-android13-8-g3540cf724bf0-dirty`，完全依本文步驟建置（不含任何除錯補丁）。Image SHA-256 `07d39903…486beb50`，boot.img SHA-256 `8830a1b8…754168d5`。2026-11-23 已先用 `fastboot boot` 驗證，再寫入 `boot_a`，重開機 35 秒進入桌面 |
+| 最終成品 | `5.15.220-m21-android13-8-g8df86222cab5`，完全依本文步驟建置（含 gpio_keys 補丁，不含任何除錯補丁）。Image SHA-256 `ea616b06…327957e5`，boot.img SHA-256 `4b3b02f0…f926708c`（APatch 修補前）。2026-11-30 已先用 `fastboot boot` 驗證，再寫入 `boot_a`。前一版 `5.15.220-m21-android13-8-g3540cf724bf0-dirty`（2026-11-23，沒有 gpio_keys 補丁）的媒體鍵狀態相反，播放/暫停要按兩次 |
 
 ---
 
@@ -342,7 +344,7 @@ fastboot boot m21-boot.img               # 只載入 RAM，重開機就回到原
 先把 `$expect` 設成這次建置的完整版本字串：也就是 WSL 執行 `make -s kernelrelease` 的輸出，或 `scripts/pack.sh` 印出的 `release:`。
 
 ```powershell
-$expect = '5.15.220-m21-android13-8-g3540cf724bf0-dirty'   # 換成你這次建置的版本字串
+$expect = '5.15.220-m21-android13-8-g8df86222cab5'   # 換成你這次建置的版本字串
 $deadline = (Get-Date).AddSeconds(180); $result = 'TIMEOUT'
 while ((Get-Date) -lt $deadline) {
   if ((fastboot devices) -match 'fastboot') { $result = 'BACK_IN_FASTBOOT'; break }

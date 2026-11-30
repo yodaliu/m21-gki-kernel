@@ -1750,7 +1750,8 @@ static void fusb_state_attached_sink(struct fusb30x_chip *chip, u32 evt)
 		chip->notify.power_role = POWER_ROLE_SINK;
 		chip->notify.data_role = DATA_ROLE_UFP;
 		chip->hardrst_count = 0;
-		set_state(chip, policy_snk_startup);
+		/* FiiO: stay in attach_wait_sink, no PD negotiation as sink */
+		chip->work_continue = 0;
 		platform_fusb_notify(chip);
 		dev_info(chip->dev, "CC connected in %s as UFP\n",
 			 chip->cc_polarity ? "CC1" : "CC2");

@@ -13,6 +13,8 @@ This document explains how to build a kernel from publicly available Android Com
 
 The final version has been **flashed to the boot partition of slot `_a`**, after backing up the original boot partition. After flashing, Wi‑Fi connectivity and Bluetooth pairing and connectivity were also confirmed to work normally.
 
+The 2026-11-30 build with the gpio_keys patch: play/pause works with one press, previous, next, the volume keys and the HOLD switch all work, and the 310 modules load as before.
+
 **Not yet verified**: Suspend/resume and extended playback.
 
 ---
@@ -51,7 +53,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 | Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled** |
 | Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling |
 | Key finding | The stock kernel has the `i2c-gpio` driver built in, but the stock `/proc/config.gz` shows `# CONFIG_I2C_GPIO is not set`. Without this driver, both USB/charging failures and resets during boot occur; see Section 8 |
-| Final artifacts | `5.15.220-m21-android13-8-g3540cf724bf0-dirty`, built entirely according to this document (without any debugging patches). Image SHA-256 `07d39903…486beb50`, boot.img SHA-256 `8830a1b8…754168d5`. On 2026-11-23, it was first verified using `fastboot boot`, then flashed to `boot_a`; the home screen appeared 35 seconds after reboot |
+| Final artifacts | `5.15.220-m21-android13-8-g8df86222cab5`, built entirely according to this document (with the gpio_keys patch, without any debugging patches). Image SHA-256 `ea616b06…327957e5`, boot.img SHA-256 `4b3b02f0…f926708c` (before APatch patching). On 2026-11-30, it was first verified using `fastboot boot`, then flashed to `boot_a`. The previous build `5.15.220-m21-android13-8-g3540cf724bf0-dirty` (2026-11-23, without the gpio_keys patch) reported the media keys inverted, so play/pause needed two presses |
 
 ---
 
@@ -342,7 +344,7 @@ fastboot boot m21-boot.img               # Loads into RAM only; rebooting return
 First set `$expect` to this build's full version string: the output of `make -s kernelrelease` in WSL, or the `release:` printed by `scripts/pack.sh`.
 
 ```powershell
-$expect = '5.15.220-m21-android13-8-g3540cf724bf0-dirty'   # Replace with this build's version string
+$expect = '5.15.220-m21-android13-8-g8df86222cab5'   # Replace with this build's version string
 $deadline = (Get-Date).AddSeconds(180); $result = 'TIMEOUT'
 while ((Get-Date) -lt $deadline) {
   if ((fastboot devices) -match 'fastboot') { $result = 'BACK_IN_FASTBOOT'; break }
