@@ -249,17 +249,20 @@ static int cst76xx_set_workmode(enum work_mode mode,u8 enable)
     }
 
     retry = 5;
-lp_retry:
-    ret  = hyn_wr_reg(hyn_76xxdata,0xD0000400,4,buf,0);
-    ret |= hyn_wr_reg(hyn_76xxdata,0xD02F0000,4,buf,4);
-    val = (buf[2]<<8)|buf[3];
-    if(ret || val != 0x0400){
+#pragma clang loop unroll(disable)
+    do {
+        ret  = hyn_wr_reg(hyn_76xxdata,0xD0000400,4,buf,0);
+        ret |= hyn_wr_reg(hyn_76xxdata,0xD02F0000,4,buf,4);
+        val = (buf[2]<<8)|buf[3];
+        if(!ret && val == 0x0400)
+            break;
         HYN_ERROR("disable lp i2c plu fail ret:%d buf:%x",ret,val);
         mdelay(1);
-        if(--retry) goto lp_retry;
-        HYN_INFO("disable lp i2c plu fail");
-        return 1;
-    }
+        if(!--retry){
+            HYN_INFO("disable lp i2c plu fail");
+            return 1;
+        }
+    } while(1);
     mdelay(1);
 
     switch(mode){

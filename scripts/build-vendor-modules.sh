@@ -137,7 +137,10 @@ build_techpacks() {
      KBUILD_EXTRA_SYMBOLS="$(sym mmrm-driver) $(sym securemsm-kernel) $HERE/vendor/symvers/fiio-private.symvers"
   tp video "$V/video-driver" VIDEO_ROOT="$V/video-driver" MODNAME=msm_video BOARD_PLATFORM=bengal \
      KBUILD_EXTRA_SYMBOLS="$(sym mmrm-driver)"
-  tp camera "$V/camera-kernel" CAMERA_KERNEL_ROOT="$V/camera-kernel" KERNEL_ROOT="$SRC" MODNAME=camera BOARD_PLATFORM=bengal
+  # camera.ko imports from gpiolib-quectel and quectel_cci_driver, built in the fiio-modules pass below;
+  # vendor/symvers/quectel.symvers holds their export CRCs
+  tp camera "$V/camera-kernel" CAMERA_KERNEL_ROOT="$V/camera-kernel" KERNEL_ROOT="$SRC" MODNAME=camera BOARD_PLATFORM=bengal \
+     KBUILD_EXTRA_SYMBOLS="$HERE/vendor/symvers/quectel.symvers"
   tp dataipa "$V/dataipa" KBUILD_EXTRA_SYMBOLS="$(sym securemsm-kernel)"
   tp rmnet-core "$V/datarmnet/core" KBUILD_EXTRA_SYMBOLS="$(sym dataipa)"
   tp rmnet-wlan "$V/datarmnet-ext/wlan" RMNET_CORE_PATH="$V/datarmnet/core" RMNET_CORE_INC_DIR="$V/datarmnet/core" \

@@ -66,19 +66,19 @@ static void anolog_board_update_volume_table(struct anolog_board_priv *data)
 		dac_set_gpio_value(data->gpio_ctrl[GPIO_THX_HVCC_SW], 0);
 		break;
 	case 2:
-		if (data->anolog_board_public->current_output_type == 3) {
+		if (data->anolog_board_public->current_output_type == 3)
 			dac_dai->volume_table = vol_table_bal_gain_h;
-			dac_set_gpio_value(data->gpio_ctrl[GPIO_THX_HVCC_SW], 0);
-			break;
-		}
-		fallthrough;
-	default:
-		dac_dai->volume_table = vol_table_po_gain_h;
+		else
+			dac_dai->volume_table = vol_table_po_gain_h;
 		dac_set_gpio_value(data->gpio_ctrl[GPIO_THX_HVCC_SW], 0);
 		break;
 	case 3:
 		dac_dai->volume_table = vol_table_po_gain_sh;
 		dac_set_gpio_value(data->gpio_ctrl[GPIO_THX_HVCC_SW], 1);
+		break;
+	default:
+		dac_dai->volume_table = vol_table_po_gain_h;
+		dac_set_gpio_value(data->gpio_ctrl[GPIO_THX_HVCC_SW], 0);
 		break;
 	}
 }
@@ -107,7 +107,9 @@ static void anolog_board_update_volume(void)
 			dac_dai->volumeL_DB = 6;
 			dac_dai->volumeR_DB = 6;
 		} else {
-			dac_dai->volumeL_DB = dac_dai->volume_table[vol] + (vol ? 6 : 0);
+			dac_dai->volumeL_DB = dac_dai->volume_table[vol];
+			if (vol)
+				dac_dai->volumeL_DB += 6;
 			dac_dai->volumeR_DB = dac_dai->volumeL_DB;
 		}
 		pr_err("%s vol:%d lvolume:%d rvolume:%d output_type:%d lo_vol_adjustable:%d\n",
@@ -158,13 +160,12 @@ int anolog_board_dc_det_enable(bool on)
 	if (!data || !data->dac_dai)
 		return 0;
 
-	switch (data->anolog_board_public->current_output_type) {
-	case 0:
-	case 3:
-		break;
-	default:
+	if (data->anolog_board_public->current_output_type == 3 ||
+	    data->anolog_board_public->current_output_type == 0) {
+		if (!data->headset_jack_module)
+			return 0;
+	} else {
 		on = false;
-		break;
 	}
 
 	if (data->headset_jack_module) {

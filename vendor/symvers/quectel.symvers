@@ -1,0 +1,6 @@
+0xa4cbe748	quectel_get_named_gpio	gpiolib-quectel	EXPORT_SYMBOL	
+0xd2fa441e	quectel_gpio_register_dev	gpiolib-quectel	EXPORT_SYMBOL	
+0xc6f429c9	quectel_register_cci_interface	quectel_cci_driver	EXPORT_SYMBOL	
+0x9f65abd9	quectel_gpio_direction_output	gpiolib-quectel	EXPORT_SYMBOL	
+0x89911009	quectel_cci_load_result	quectel_cci_driver	EXPORT_SYMBOL	
+0x80407d9f	quectel_gpio_set	gpiolib-quectel	EXPORT_SYMBOL	

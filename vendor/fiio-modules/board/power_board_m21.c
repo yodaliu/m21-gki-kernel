@@ -252,19 +252,19 @@ static int battery_temp_compansetion(struct power_board_priv *data, int temp)
 		is_charging = data->buck_charger_module->specific_buck_check_charging();
 
 	if (is_charging && is_playing) {
-		if (output_type == 0) {
-			if ((output_gain == 1 || output_gain == 2) &&
-			    output_volume > 100 && output_volume < 121)
+		if (output_type == 3) {
+			if (output_gain > 1 && output_volume > 110)
+				power_machine_state = CHARGING_AND_PLAYING_4600mV;
+			else if ((output_gain == 2 && output_volume > 80 && output_volume < 111) ||
+				 (output_gain == 1 && output_volume > 90 && output_volume < 121))
+				power_machine_state = CHARGING_AND_PLAYING_3000mV;
+			else if (output_gain == 0 && output_volume > 100 && output_volume < 121)
 				power_machine_state = CHARGING_AND_PLAYING_3000mV;
 			else
 				power_machine_state = CHARGING_AND_PLAYING_500mV;
-		} else if (output_type == 3) {
-			if ((output_gain == 2 && output_volume > 80 && output_volume < 111) ||
-			    (output_gain == 1 && output_volume > 90 && output_volume < 121))
-				power_machine_state = CHARGING_AND_PLAYING_3000mV;
-			else if (output_gain > 1 && output_volume > 110)
-				power_machine_state = CHARGING_AND_PLAYING_4600mV;
-			else if (output_gain == 0 && output_volume > 100 && output_volume < 121)
+		} else if (output_type == 0) {
+			if ((output_gain == 1 || output_gain == 2) &&
+			    output_volume > 100 && output_volume < 121)
 				power_machine_state = CHARGING_AND_PLAYING_3000mV;
 			else
 				power_machine_state = CHARGING_AND_PLAYING_500mV;

@@ -321,7 +321,7 @@ static int cst8xxT_updata_judge(u8 *p_fw, u16 len)
 
 //------------------------------------------------------------------------------//
 
-static int cst8xxT_set_workmode(enum work_mode mode,u8 enable)
+static noinline int cst8xxT_set_workmode(enum work_mode mode,u8 enable)
 {
     int ret = 0;
     if(hyn_wr_reg(hyn_8xxTdata,0x00,1,NULL,0)){ //check_lp mode
