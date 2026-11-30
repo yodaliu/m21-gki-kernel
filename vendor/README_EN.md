@@ -10,6 +10,8 @@ The M21 kernel itself does not need any of this, because it loads the stock modu
 
 Chinese version with full detail: [README.md](README.md)
 
+Known bugs in the stock FiiO modules, which the reconstruction keeps on purpose: [BUGS_EN.md](BUGS_EN.md)
+
 ## Usage
 
 ```bash

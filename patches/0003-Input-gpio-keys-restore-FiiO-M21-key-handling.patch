@@ -1,0 +1,232 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 21:39:03 +0800
+Subject: [PATCH 3/3] Input: gpio-keys: restore FiiO M21 key handling
+
+The FiiO M21 stock kernel (5.15.41-android13-8-gf7d0984aa5e2-dirty) carries
+changes to gpio_keys that its device tree and userspace depend on. Without
+them the play/pause, previous and next keys report inverted state (key up on
+press), so Android drops the first press and the key needs two presses.
+Rebuilt from the stock kernel's disassembly:
+
+- invert the state of the buttons labelled "pre_key", "next_key" and
+  "play_key";
+- key_hold (write only): bit 0 turns HOLD on, bits 1-6 block previous, next,
+  play/pause, volume up, volume down and KEY_TV while it is on; a key that is
+  already down still reports its release;
+- change_key_code (write only): 1 swaps previous/next and volume up/down.
+
+Unlike stock, a button without a label is skipped instead of being passed to
+strcmp().
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/input/keyboard/gpio_keys.c | 138 ++++++++++++++++++++++++++++-
+ 1 file changed, 137 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/input/keyboard/gpio_keys.c b/drivers/input/keyboard/gpio_keys.c
+index 525c311dd..c050115f7 100644
+--- a/drivers/input/keyboard/gpio_keys.c
++++ b/drivers/input/keyboard/gpio_keys.c
+@@ -53,11 +53,31 @@ struct gpio_button_data {
+ 	bool debounce_use_hrtimer;
+ };
+ 
++/*
++ * FiiO: keys blocked while the HOLD switch is on. key_hold bit 0 turns HOLD on,
++ * bits 1-6 select prev, next, play/pause, volume up, volume down and the
++ * function key.
++ */
++struct gpio_keys_hold_status {
++	bool key_pre_is_hold;
++	bool key_next_is_hold;
++	bool key_pause_is_hold;
++	bool key_volup_is_hold;
++	bool key_voldown_is_hold;
++	bool key_func_is_hold;
++};
++
+ struct gpio_keys_drvdata {
+ 	const struct gpio_keys_platform_data *pdata;
+ 	struct input_dev *input;
+ 	struct mutex disable_lock;
+ 	unsigned short *keymap;
++	/* FiiO: HOLD switch and key remapping */
++	unsigned int hold_value;	/* last value written to key_hold */
++	bool key_pressed;		/* a volume/media key is down: bypass HOLD */
++	bool change_keycode;		/* swap prev/next and volume up/down */
++	struct gpio_keys_hold_status hold;
++	struct delayed_work hold_work;
+ 	struct gpio_button_data data[];
+ };
+ 
+@@ -354,20 +374,104 @@ static DEVICE_ATTR(disabled_switches, S_IWUSR | S_IRUGO,
+ 		   gpio_keys_show_disabled_switches,
+ 		   gpio_keys_store_disabled_switches);
+ 
++static ssize_t key_hold_store(struct device *dev,
++			      struct device_attribute *attr,
++			      const char *buf, size_t count)
++{
++	struct gpio_keys_drvdata *ddata = dev_get_drvdata(dev);
++	unsigned int val;
++	int error;
++
++	error = kstrtouint(buf, 0, &val);
++	if (error)
++		return error;
++
++	ddata->hold_value = val;
++	queue_delayed_work(system_wq, &ddata->hold_work, 0);
++
++	return count;
++}
++static DEVICE_ATTR_WO(key_hold);
++
++static ssize_t change_key_code_store(struct device *dev,
++				     struct device_attribute *attr,
++				     const char *buf, size_t count)
++{
++	struct gpio_keys_drvdata *ddata = dev_get_drvdata(dev);
++	unsigned int val;
++	int error;
++
++	error = kstrtouint(buf, 0, &val);
++	if (error)
++		return error;
++
++	ddata->change_keycode = val == 1;
++	pr_info("%s,val %d ddata->change_keycode : %d .\n",
++		__func__, val, ddata->change_keycode);
++
++	return count;
++}
++static DEVICE_ATTR_WO(change_key_code);
++
+ static struct attribute *gpio_keys_attrs[] = {
+ 	&dev_attr_keys.attr,
+ 	&dev_attr_switches.attr,
+ 	&dev_attr_disabled_keys.attr,
+ 	&dev_attr_disabled_switches.attr,
++	&dev_attr_key_hold.attr,
++	&dev_attr_change_key_code.attr,
+ 	NULL,
+ };
+ ATTRIBUTE_GROUPS(gpio_keys);
+ 
++static void gpio_keys_hold_work_func(struct work_struct *work)
++{
++	struct gpio_keys_drvdata *ddata =
++		container_of(work, struct gpio_keys_drvdata, hold_work.work);
++	unsigned int v = ddata->hold_value;
++	bool on = v & BIT(0);
++
++	ddata->hold.key_pre_is_hold = on && (v & BIT(1));
++	ddata->hold.key_next_is_hold = on && (v & BIT(2));
++	ddata->hold.key_pause_is_hold = on && (v & BIT(3));
++	ddata->hold.key_volup_is_hold = on && (v & BIT(4));
++	ddata->hold.key_voldown_is_hold = on && (v & BIT(5));
++	ddata->hold.key_func_is_hold = on && (v & BIT(6));
++}
++
++/* FiiO: true if HOLD blocks this key */
++static bool gpio_keys_is_held(struct gpio_button_data *bdata)
++{
++	struct gpio_keys_drvdata *ddata = input_get_drvdata(bdata->input);
++	const struct gpio_keys_hold_status *h = &ddata->hold;
++
++	if (ddata->key_pressed)
++		return false;
++
++	switch (bdata->button->code) {
++	case KEY_PREVIOUSSONG:	return h->key_pre_is_hold;
++	case KEY_NEXTSONG:	return h->key_next_is_hold;
++	case KEY_PLAYPAUSE:	return h->key_pause_is_hold;
++	case KEY_VOLUMEUP:	return h->key_volup_is_hold;
++	case KEY_VOLUMEDOWN:	return h->key_voldown_is_hold;
++	case KEY_TV:		return h->key_func_is_hold;
++	default:		return false;
++	}
++}
++
++static bool gpio_keys_desc_is(const struct gpio_keys_button *button,
++			      const char *name)
++{
++	return button->desc && !strcmp(button->desc, name);
++}
++
+ static void gpio_keys_gpio_report_event(struct gpio_button_data *bdata)
+ {
+ 	const struct gpio_keys_button *button = bdata->button;
+ 	struct input_dev *input = bdata->input;
++	struct gpio_keys_drvdata *ddata = input_get_drvdata(input);
+ 	unsigned int type = button->type ?: EV_KEY;
++	unsigned int code;
+ 	int state;
+ 
+ 	state = bdata->debounce_use_hrtimer ?
+@@ -379,11 +483,31 @@ static void gpio_keys_gpio_report_event(struct gpio_button_data *bdata)
+ 		return;
+ 	}
+ 
++	if (gpio_keys_is_held(bdata))
++		return;
++
++	code = *bdata->code;
++	if (ddata->change_keycode) {
++		if (gpio_keys_desc_is(button, "pre_key"))
++			code = KEY_NEXTSONG;
++		else if (gpio_keys_desc_is(button, "next_key"))
++			code = KEY_PREVIOUSSONG;
++		else if (gpio_keys_desc_is(button, "volume_up"))
++			code = KEY_VOLUMEDOWN;
++		else if (gpio_keys_desc_is(button, "volume_down"))
++			code = KEY_VOLUMEUP;
++	}
++
+ 	if (type == EV_ABS) {
+ 		if (state)
+ 			input_event(input, type, button->code, button->value);
+ 	} else {
+-		input_event(input, type, *bdata->code, state);
++		/* FiiO: the media keys are active high, inverted from the DT flags */
++		if (gpio_keys_desc_is(button, "pre_key") ||
++		    gpio_keys_desc_is(button, "next_key") ||
++		    gpio_keys_desc_is(button, "play_key"))
++			state = !state;
++		input_event(input, type, code, state);
+ 	}
+ }
+ 
+@@ -417,9 +541,20 @@ static enum hrtimer_restart gpio_keys_debounce_timer(struct hrtimer *t)
+ static irqreturn_t gpio_keys_gpio_isr(int irq, void *dev_id)
+ {
+ 	struct gpio_button_data *bdata = dev_id;
++	struct gpio_keys_drvdata *ddata = input_get_drvdata(bdata->input);
++	unsigned int code = bdata->button->code;
++
++	if (gpio_keys_is_held(bdata))
++		return IRQ_HANDLED;
+ 
+ 	BUG_ON(irq != bdata->irq);
+ 
++	/* FiiO: let the release through even if HOLD turns on meanwhile */
++	if (code == KEY_VOLUMEDOWN || code == KEY_VOLUMEUP)
++		ddata->key_pressed = gpiod_get_value(bdata->gpiod) != 0;
++	if (code >= KEY_NEXTSONG && code <= KEY_PREVIOUSSONG)
++		ddata->key_pressed = gpiod_get_value(bdata->gpiod) == 0;
++
+ 	if (bdata->button->wakeup) {
+ 		const struct gpio_keys_button *button = bdata->button;
+ 
+@@ -835,6 +970,7 @@ static int gpio_keys_probe(struct platform_device *pdev)
+ 	ddata->pdata = pdata;
+ 	ddata->input = input;
+ 	mutex_init(&ddata->disable_lock);
++	INIT_DELAYED_WORK(&ddata->hold_work, gpio_keys_hold_work_func);
+ 
+ 	platform_set_drvdata(pdev, ddata);
+ 	input_set_drvdata(input, ddata);
+-- 
+2.52.0
+

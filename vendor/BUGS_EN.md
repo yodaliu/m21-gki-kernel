@@ -1,0 +1,75 @@
+# Known bugs in the stock FiiO modules
+
+Problems found while reconstructing the 36 FiiO/Quectel private modules of FW 1.1.0 (`fiio-modules/`), by comparing the stock binaries and by testing on the device. The reconstruction keeps the stock behaviour on purpose, so every bug here is also in the reconstructed modules. This file only records them; nothing is fixed.
+
+Chinese version: [BUGS.md](BUGS.md)
+
+Most of these only show up when a module is **unloaded at runtime (rmmod)**, which a normal boot never does. The few marked "every boot" happen on every boot.
+
+## How they were found
+
+- Statically: comparing the imports of the stock `.ko` files (a register without the matching unregister, cancel or stop), then checking the decompiled and reconstructed source.
+- On the device (M21, kernel 5.15.220-m21): swapping stock modules for the reconstructed ones at runtime and watching dmesg and reboots. The unload helper used for this, `fiio_unload_fixup`, is a debug tool and is not in this repo.
+
+## 1. Notifiers are never unregistered
+
+These modules register on the `fiio_primary_modules` notifier chains with `fiio_register_client()` but do not import `fiio_unregister_client()`. After rmmod the chain still holds a `notifier_block` pointing into freed code, and the next event jumps into it:
+
+dac_core_module, fiio-charger-manager, fiio_gpio_key, fiio_headset_jack, fiio_sw_hold, fpga_audio_interface, fpga_interface, goodix_gt9xx_ts, gw-fpga, power_board_m21, sgm41510_charger
+
+Seen on the device: after unloading goodix_gt9xx_ts, moving the HOLD switch makes `notifier_sw_hold` call the old `sw_hold_event_notifier_cb`, and the device reboots.
+
+## 2. fiio_device and sysfs attribute registrations are never undone
+
+- `fiio_device_register()` without `fiio_device_unregister()`: aw35615_whole, cw221X_fuel_gauge, fiio-charger-manager, fiio_headset_jack, fusb302, led, msm_drm, sgm41510_charger. Any later `fiio_device_get_data_by_name()` walks over the freed entry. Worse, the pointers it returns get cached: power_board_m21, for example, keeps the fusb302 `charger_protocol_qti module` ops from its probe. Registering again cannot fix that.
+- `fiio_device_attribute_register()` without unregister: fusb302 (`cc_state`).
+
+## 3. fiio_attr creates the sysfs files only at its probe
+
+`fiio_attr` (in `fiio_underlay_modules`) creates every attribute on `g_fiio_attrs_list` under `soc:fiio_attr` once, at its own probe, and never updates them. So:
+
+- whether a module's attributes appear depends on load order;
+- after a module is unloaded (even one that unregisters), its old sysfs files stay, with `show`/`store` pointing into freed code, and a reloaded module gets no files;
+- unbinding `fiio_attr` on the device rebooted it at once (cause unknown; all 18 attribute sets on the list were valid at the time).
+
+## 4. goodix_gt9xx_ts
+
+- **Every boot**: `gtp_request_irq()` gets the IRQ with `request_threaded_irq()`, which leaves it enabled. It then sets `irq_is_disabled` to 1 and calls `gtp_irq_enable()`. The result is an `Unbalanced enable for IRQ 174` WARNING with a backtrace on every boot.
+- `gtp_drv_remove()` calls `remove_proc_entry("gt9xx_config", gtp_config_proc)`, passing the entry as its own parent, so `/proc/gt9xx_config` is never removed. Reloading the module then prints a `remove_proc_entry: name 'gt9xx_config'` WARNING.
+- See also item 1 (sw_hold notifier).
+
+## 5. fusb302
+
+`fusb30x_remove()` only destroys the workqueue. In addition:
+
+- the two hrtimers (`timer_state_machine`, `timer_mux_machine`) are not cancelled, so a timer still armed at rmmod fires into freed code;
+- the fiio_device from item 2 (`charger_protocol_qti module`) and the `cc_state` attribute are never unregistered.
+
+Because power_board_m21 caches its ops, fusb302 cannot be swapped on its own at runtime.
+
+**Every boot (behaviour)**: on 5V USB A-to-C chargers the CC attach is sometimes missed and charging does not start until the cable is replugged. Stock and reconstructed modules behave the same.
+
+## 6. fiio_wakeup
+
+- `event_work` (a delayed work) reschedules itself from `fiio_check_wakeup_work()`, and `fiio_wakeup_module_remove()` never cancels it.
+- `data` comes from `kzalloc()` and is never freed. The `fiio_wakelock_power` wakeup source from `wakeup_source_register()` is never unregistered.
+- Seen on the device: unloading the stock module and loading the **stock** one again reboots the device within a few seconds to a minute. Cancelling `event_work` before rmmod does not prevent it, so some other leftover remains unidentified.
+- `show_active_wakeup()` puts about 7 KB on the stack: two 2048-byte buffers plus `char tmp[100][32]`. The `tmp` index has no bound, so more than 100 wakeup sources overflow it. For names of 32 characters or more, `strncpy()` leaves no terminating NUL.
+
+## 7. fiio_adc_debug_module
+
+Its probe gets each channel with `devm_iio_channel_get()` and then calls `iio_channel_release()` on it by hand. On unbind devm releases the same channel again, a double release that corrupts memory. On the device, unloading it leads to random reboots.
+
+## 8. fiio_externel_key
+
+`fiio_externel_key_init()` does not register the platform driver itself. It starts a kthread (named `my_kthread`) that sleeps 1 s and then registers it. Unloading the module within that second runs freed code, and init returns success before the driver is registered.
+
+## Runtime swap results
+
+| Module | Result |
+|---|---|
+| goodix_gt9xx_ts | works once the sw_hold notifier is removed first (item 1); HOLD, suspend and resume work |
+| lcd_id, fiio_gpio_debug_module, fiio_uart_debug_module, spi_test_driver | works when the sysfs attribute files are moved as well (item 3) |
+| fiio_wakeup | cannot be swapped (item 6) |
+| fiio_adc_debug_module | cannot be swapped (item 7) |
+| fusb302 and the other power and audio modules | cannot be swapped on their own (items 1, 2, 5) |

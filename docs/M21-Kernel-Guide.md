@@ -49,7 +49,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 | kernel 源碼 | ACK `android13-5.15`，commit `3540cf724bf0fe246a3131fd1f3e9342fa03b03e`（Linux 5.15.220，KMI generation 8） |
 | 編譯器 | AOSP prebuilt clang r450784e（clang 14.0.7），與原廠相同 |
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`** |
-| 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） |
+| 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
 | 最終成品 | `5.15.220-m21-android13-8-g3540cf724bf0-dirty`，完全依本文步驟建置（不含任何除錯補丁）。Image SHA-256 `07d39903…486beb50`，boot.img SHA-256 `8830a1b8…754168d5`。2026-11-23 已先用 `fastboot boot` 驗證，再寫入 `boot_a`，重開機 35 秒進入桌面 |
 
@@ -106,11 +106,12 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 所以「全部模組相容」的意思是：488 個檔案都通過了靜態 ABI 檢查，而且實機開機後載入的模組數量和原廠相同，主要功能也都正常。這**不代表**每個模組在每一種硬體狀態下的行為都和原廠完全一樣。
 
-**與原廠 kernel 不一致、必須處理的三點：**
+**與原廠 kernel 不一致、必須處理的四點：**
 
 1. **i2c-gpio 驅動**：原廠內建（`soc:i2c_gpio` 綁定 `i2c-gpio`，底下的 `0-0022` fusb302 提供 `extcon1`），config 卻沒有顯示。
 2. **VFS 導出命名空間**：原廠的 `kernel_read`、`kernel_write`、`filp_open` 沒有命名空間；ACK 則放在 `VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver` 下。原廠的 `hynitron_touch.ko` 會用到這些符號，卻沒有宣告匯入，不修正就無法載入。
 3. **模組簽章／PROTECT**：原廠開著 `MODULE_SIG=y` 和 `MODULE_SIG_PROTECT=y`。我們的 kernel 沒有 FiiO 的金鑰，所以直接關閉。
+4. **gpio_keys**：原廠改過內建的 `gpio_keys.c`（依原廠 kernel 反組譯還原）。標籤為 `pre_key`、`next_key`、`play_key` 的按鍵狀態要反轉，否則按下時送出放開，播放/暫停要按兩次。另外有 SystemUI 用來實作 HOLD 的 `key_hold`（bit0 開啟，bit1–6 分別擋上一首、下一首、播放/暫停、音量+、音量-、功能鍵），以及對調上下首與音量鍵的 `change_key_code`。
 
 ---
 
