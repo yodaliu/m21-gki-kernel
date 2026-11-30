@@ -64,6 +64,10 @@ Its probe gets each channel with `devm_iio_channel_get()` and then calls `iio_ch
 
 `fiio_externel_key_init()` does not register the platform driver itself. It starts a kthread (named `my_kthread`) that sleeps 1 s and then registers it. Unloading the module within that second runs freed code, and init returns success before the driver is registered.
 
+## 9. fiio_headset_jack
+
+`headset_jack_get_headset_state_name()` and `headset_jack_get_hs_valid_name()` return a local array on their own stack, which is gone once they return. `fiio_headset_jack_work()` and others print them with `%s`, so when the headset state changes, the `headset is …, valid is …` line in dmesg shows an empty string or garbage. It only affects the log, but it reads a dead stack.
+
 ## Runtime swap results
 
 | Module | Result |
@@ -73,3 +77,9 @@ Its probe gets each channel with `devm_iio_channel_get()` and then calls `iio_ch
 | fiio_wakeup | cannot be swapped (item 6) |
 | fiio_adc_debug_module | cannot be swapped (item 7) |
 | fusb302 and the other power and audio modules | cannot be swapped on their own (items 1, 2, 5) |
+
+## Boot-time swap results (written to vendor_dlkm)
+
+31 reconstructed modules in vendor_dlkm: goodix_gt9xx_ts, hynitron_touch, ts_core, lcd_id, fiio_gpio_key, fiio_externel_key, fiio_sw_hold, fiio_wakeup, fiio_config, led, fiio_snd_soc_dummy_dai, the 4 debug/test modules, and fiio_primary_modules, fiio_underlay_modules, extcon-quec, gw-fpga, fpga_interface, fpga_audio_interface, cs43198, fiio_headset_jack, dac_core_module, anolog_board_m21, cw221X_fuel_gauge, fiio-charger-manager, sgm41510_charger, power_board_m21, fusb302 and aw35615_whole. The device boots, all 310 modules load, and the boot WARNINGs are the same as with the stock modules. Touch, keys, HOLD, charging and the charging LED, USB and charger plugging, and 3.5mm headphone playback and plugging all work (4.4mm balanced output not tested).
+
+gpiolib-quectel, quectel_cci_driver, quectel_cci_test, q_check_kernel_client and aw95016 load from vendor_boot, and the stock camera.ko imports Quectel symbols whose CRCs differ from the reconstructed ones, so they stay stock.

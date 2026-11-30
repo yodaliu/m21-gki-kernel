@@ -64,6 +64,10 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 
 `fiio_externel_key_init()` 沒有直接註冊 platform driver，而是開一個 kthread（名稱 `my_kthread`），等 1 秒後才註冊。在這 1 秒內卸載模組，kthread 會執行已釋放的程式碼；而且 init 回傳成功時 driver 其實還沒註冊。
 
+## 9. fiio_headset_jack
+
+`headset_jack_get_headset_state_name()` 和 `headset_jack_get_hs_valid_name()` 回傳自己 stack 上的區域陣列，函式返回後指標就失效。`fiio_headset_jack_work()` 等處用 `%s` 印出它們，所以耳機狀態改變時，dmesg 的 `headset is …, valid is …` 會印出空字串或亂碼。只影響 log，但讀的是已失效的 stack。
+
 ## 在執行中替換的實測結果
 
 | 模組 | 結果 |
@@ -73,3 +77,9 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 | fiio_wakeup | 無法替換（第 6 項） |
 | fiio_adc_debug_module | 無法替換（第 7 項） |
 | fusb302 與其他電源、音訊模組 | 無法單獨替換（第 1、2、5 項） |
+
+## 開機時替換（寫入 vendor_dlkm）的實測結果
+
+vendor_dlkm 換入 31 個重建模組：goodix_gt9xx_ts、hynitron_touch、ts_core、lcd_id、fiio_gpio_key、fiio_externel_key、fiio_sw_hold、fiio_wakeup、fiio_config、led、fiio_snd_soc_dummy_dai、4 個除錯／測試模組，以及 fiio_primary_modules、fiio_underlay_modules、extcon-quec、gw-fpga、fpga_interface、fpga_audio_interface、cs43198、fiio_headset_jack、dac_core_module、anolog_board_m21、cw221X_fuel_gauge、fiio-charger-manager、sgm41510_charger、power_board_m21、fusb302、aw35615_whole。開機正常，310 個模組全部載入，開機 WARNING 與原廠模組相同；觸控、按鍵、HOLD、充電與充電 LED、USB 與充電器插拔、3.5mm 耳機播放與插拔都正常（4.4mm 平衡輸出未測）。
+
+gpiolib-quectel、quectel_cci_driver、quectel_cci_test、q_check_kernel_client、aw95016 由 vendor_boot 載入，而且原廠 camera.ko 導入的 Quectel 符號 CRC 與重建版不同，所以保留原廠版。
