@@ -83,3 +83,9 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 vendor_dlkm 換入 31 個重建模組：goodix_gt9xx_ts、hynitron_touch、ts_core、lcd_id、fiio_gpio_key、fiio_externel_key、fiio_sw_hold、fiio_wakeup、fiio_config、led、fiio_snd_soc_dummy_dai、4 個除錯／測試模組，以及 fiio_primary_modules、fiio_underlay_modules、extcon-quec、gw-fpga、fpga_interface、fpga_audio_interface、cs43198、fiio_headset_jack、dac_core_module、anolog_board_m21、cw221X_fuel_gauge、fiio-charger-manager、sgm41510_charger、power_board_m21、fusb302、aw35615_whole。開機正常，310 個模組全部載入，開機 WARNING 與原廠模組相同；觸控、按鍵、HOLD、充電與充電 LED、USB 與充電器插拔、3.5mm 耳機播放與插拔都正常（4.4mm 平衡輸出未測）。
 
 gpiolib-quectel、quectel_cci_driver、quectel_cci_test、q_check_kernel_client、aw95016 由 vendor_boot 載入，而且原廠 camera.ko 導入的 Quectel 符號 CRC 與重建版不同，所以保留原廠版。
+
+### 全部替換（vendor_boot + vendor_dlkm）
+
+vendor_boot 換入 255 個、vendor_dlkm 換入 225 個重建模組，只保留原廠的 camera、mmrm_test_module、gpiolib-quectel、quectel_cci_driver、quectel_cci_test、aw95016。開機正常，310 個模組全部載入，沒有符號或版本錯誤，也沒有 probe 失敗；Wi‑Fi、藍牙、audio HAL 正常（其餘功能尚未逐項實測）。
+
+第一次全部替換時卡在開機畫面，pstore 沒有記錄。以二分法逐批替換 vendor_boot 模組，找到原因是 pinctrl-khaje：公開原始碼把 GPIO 0–3、14–17 列為保留（高通參考設計給 TrustZone 用），原廠版不保留任何 GPIO，M21 在開機早期就要用到這些腳位。這個差異只在資料表裡，函式、字串、導出導入都相同，所以比對工具判為 IDENTICAL。`patches/kernel_platform/msm-kernel/0016` 把資料表改回原廠後，.text/.rodata/.data 與原廠逐 byte 相同，全部替換即可正常開機。

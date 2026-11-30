@@ -97,7 +97,7 @@ Verdicts:
 | Qualcomm total | 275 | 265 (96%) | 8 | 1 | 1 |
 | FiiO/Quectel reverse-engineered (`fiio-modules/`) | 36 | 24 | 7 | 5 | 0 |
 
-**In-tree FiiO/Quectel changes, reconstructed** (patches 0007–0015):
+**In-tree FiiO/Quectel changes, reconstructed** (patches 0007–0016):
 
 | Module | Change | Rebuilt |
 |---|---|---|
@@ -107,6 +107,7 @@ Verdicts:
 | msm_geni_serial | 115200 baud on every UART except ttyHS0 | IDENTICAL |
 | qpnp_power_on | always log key events | IDENTICAL |
 | pinctrl_spmi_gpio | 100 ms delay at end of probe | IDENTICAL |
+| pinctrl_khaje | No reserved GPIOs (the source reserves 0–3 and 14–17, which the M21 uses); qup0 keeps only gpio0/1; the cam_mclk, cci_i2c, pbs4, pbs5, adsp_ext and dac_calib21 group lists are empty | IDENTICAL (.text/.rodata/.data byte for byte) |
 | qcom_spmi_adc5 | PM6125 AMUX1/AMUX3 voltage channels | IDENTICAL |
 | snd_usb_audio_qmi | 480-frame × 8 periods; set altsetting before endpoint setup | IDENTICAL |
 | dwc3_msm | on suspend, `disable_irq()` the power event irq right after `disable_irq_nosync()` | IDENTICAL |
@@ -142,4 +143,4 @@ Each remaining CLOSE module was checked by disassembly:
 
 This is a static ABI and metadata check. It does not test probing or behaviour on hardware.
 
-The FiiO changes are rewritten from decompilation. 31 of the FiiO modules have been written to vendor_dlkm and tested on an M21 (results in [BUGS_EN.md](BUGS_EN.md)). The Quectel modules and aw95016 (loaded from vendor_boot) and all rebuilt Qualcomm modules are untested on hardware, and camera still differs from stock. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
+The FiiO changes are rewritten from decompilation. 31 of the FiiO modules have been written to vendor_dlkm and tested on an M21 (results in [BUGS_EN.md](BUGS_EN.md)). All other rebuilt modules (including every Qualcomm module) except camera, the Quectel modules, aw95016 and mmrm_test_module have also been written to vendor_boot and vendor_dlkm together and boot-tested; camera still differs from stock. Back up the stock partitions before writing any of them to a device; you do so at your own risk.

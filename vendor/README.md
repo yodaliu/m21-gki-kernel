@@ -103,7 +103,7 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
 
 ### 不一致的原因
 
-**樹內模組的 FiiO/Quectel 修改（已還原，`patches/kernel_platform/msm-kernel/0007`–`0015`）**：
+**樹內模組的 FiiO/Quectel 修改（已還原，`patches/kernel_platform/msm-kernel/0007`–`0016`）**：
 
 | 模組 | 修改 | 重建結果 |
 |---|---|---|
@@ -113,6 +113,7 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
 | msm_geni_serial | ttyHS0 以外的 UART 固定 115200 | IDENTICAL |
 | qpnp_power_on | 按鍵事件一律印出 | IDENTICAL |
 | pinctrl_spmi_gpio | probe 結尾延遲 100 ms | IDENTICAL |
+| pinctrl_khaje | 不保留任何 GPIO（原始碼保留 0–3、14–17，M21 有用到）；qup0 只留 gpio0/1，cam_mclk、cci_i2c、pbs4、pbs5、adsp_ext、dac_calib21 群組清空 | IDENTICAL（.text/.rodata/.data 逐 byte 相同） |
 | qcom_spmi_adc5 | 新增 PM6125 AMUX1/AMUX3 電壓通道 | IDENTICAL |
 | snd_usb_audio_qmi | offload 串流固定 480 frames × 8 periods；設定 endpoint 前先選 altsetting | IDENTICAL |
 | dwc3_msm | suspend 時在 `disable_irq_nosync()` 後再對 power event irq 呼叫一次 `disable_irq()` | IDENTICAL |
@@ -179,4 +180,4 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
   - hynitron_touch（`input/touchscreen/hynitron_cst/`，DIFFERENT 191/220）：以 Hynitron 公開驅動 V2.21 為基礎，補到原廠的 V2.25 20260320。cst76xx、cst840u、cst923xx 沒有公開原始碼，依反編譯從相近晶片的程式改寫（cst840u、cst76xx 由 cst66xx 改寫，cst923xx 由 cst92xx 改寫並加上 93xx 系列的分頁寫入與晶片表）；cst36xxes、cst8xxT 與核心、sysfs（`hynselftest`）、手勢也依原廠修正。導出、導入與字串都和原廠相同。差異只在暫存器配置、堆疊配置、迴圈展開（cst840u／cst76xx 的 `set_workmode`）和內聯（cst8xxT 的 `set_workmode` 被內聯進 init／resum）。觸控韌體不收錄：建置時由 `scripts/extract-hynitron-firmware.py` 從原廠 `hynitron_touch.ko` 取出，產生 `hyn_chips/*_fw.h`；找不到原廠模組時改用全零的韌體。`MODULE_IMPORT_NS(VFS_internal_...)` 是 5.15.220 的 `kernel_read` 需要的，原廠 5.15.41 沒有。
   - aw35615_whole（`usb/typec/aw35615/`，DIFFERENT 279/342）：以 Awinic 官方 AW35615 Linux 驅動 v1.7.4（GPL-2.0，Awinic 移植的 onsemi FUSB30x PD 協定堆疊）為基礎，改回原廠較舊的 V1.1.0：拿掉 v1.7.4 新增的延伸訊息（電池容量／狀態、製造商資訊、sink cap ext、revision、source info）、VBUS-only 模式、計時器與 DPM 的 NULL 檢查和多出的 log，加回原廠的振盪器校正 `ProtocolTrimOscFun`、121 項的 PE 狀態名稱表與導出的 `aw_request_pr_swap`／`aw_request_dr_swap`；Port、PortConfig 等結構依原廠 DWARF，Type-C 與 PD 狀態機依反編譯調整。導出、導入相同，2 個導出 CRC 也相同；比對工具列出的字串差異只是 .rodata 內被當成字串的跳躍表位元組。其餘差異主要是內聯（原廠把計時器等函式內聯進呼叫端）和暫存器配置，合計約 900 bytes。
 - `spi_test_driver` 的原廠模組資訊沿用 AD7280A 驅動的作者與描述，重建版照原樣保留。
-- 還原的 FiiO 修改是依反編譯結果重寫的。其中 31 個 FiiO 模組已寫進 vendor_dlkm 在 M21 上實測（結果見 [BUGS.md](BUGS.md)）；由 vendor_boot 載入的 Quectel 模組和 aw95016、全部的 Qualcomm 重建模組都沒有在硬體上測過，camera 的重建版也與原廠不同。寫進裝置前務必備份原廠分區，風險自負。
+- 還原的 FiiO 修改是依反編譯結果重寫的。其中 31 個 FiiO 模組已寫進 vendor_dlkm 在 M21 上實測（結果見 [BUGS.md](BUGS.md)）；除了 camera、Quectel 模組、aw95016 和 mmrm_test_module，其餘重建模組（含全部 Qualcomm 模組）也已同時寫進 vendor_boot 和 vendor_dlkm 實測開機；camera 的重建版仍與原廠不同。寫進裝置前務必備份原廠分區，風險自負。

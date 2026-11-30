@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: yodaliu <yodaliu@gmail.com>
+Date: Mon, 30 Nov 2026 12:00:00 +0800
+Subject: [PATCH 16/16] pinctrl: qcom: khaje: match FiiO M21 reserved GPIOs and
+ function groups
+
+FiiO's pinctrl-khaje.ko reserves no GPIOs (the source reserves 0-3 and
+14-17, which the M21 uses) and drops the qup0 pins other than gpio0/1
+and the cam_mclk, cci_i2c, pbs4, pbs5, adsp_ext and dac_calib21 group
+lists.  With the reserved list the module hangs the M21 at boot.  With
+this change .text, .rodata and .data match the stock FiiO M21
+FW 1.1.0 module.
+
+---
+diff --git a/drivers/pinctrl/qcom/pinctrl-khaje.c b/drivers/pinctrl/qcom/pinctrl-khaje.c
+index 5bb37e32556..82d45a7af7e 100644
+--- a/drivers/pinctrl/qcom/pinctrl-khaje.c
++++ b/drivers/pinctrl/qcom/pinctrl-khaje.c
+@@ -573,7 +573,7 @@ static const char * const gpio_groups[] = {
+ 	"gpio111", "gpio112",
+ };
+ static const char * const qup0_groups[] = {
+-	"gpio0", "gpio1", "gpio2", "gpio3", "gpio82", "gpio86",
++	"gpio0", "gpio1",
+ };
+ static const char * const usb2phy_ac_groups[] = {
+ 	"gpio0",
+@@ -774,19 +774,14 @@ static const char * const qdss_gpio3_groups[] = {
+ 	"gpio19", "gpio110",
+ };
+ static const char * const cam_mclk_groups[] = {
+-	"gpio20", "gpio21", "gpio27", "gpio28",
+ };
+ static const char * const pbs4_groups[] = {
+-	"gpio20",
+ };
+ static const char * const adsp_ext_groups[] = {
+-	"gpio21",
+ };
+ static const char * const pbs5_groups[] = {
+-	"gpio21",
+ };
+ static const char * const cci_i2c_groups[] = {
+-	"gpio22", "gpio23", "gpio29", "gpio30",
+ };
+ static const char * const prng_rosc_groups[] = {
+ 	"gpio22", "gpio23",
+@@ -1051,7 +1046,6 @@ static const char * const dac_calib20_groups[] = {
+ 	"gpio81",
+ };
+ static const char * const dac_calib21_groups[] = {
+-	"gpio82",
+ };
+ static const char * const atest_bbrx1_groups[] = {
+ 	"gpio86",
+@@ -1538,7 +1532,7 @@ static const struct msm_pingroup khaje_groups[] = {
+ };
+ 
+ static const int khaje_reserved_gpios[] = {
+-	0, 1, 2, 3, 14, 15, 16, 17, -1
++	-1
+ };
+ 
+ static const struct msm_gpio_wakeirq_map khaje_mpm_map[] = {
