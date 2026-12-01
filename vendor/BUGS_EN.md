@@ -1,6 +1,6 @@
 # Known bugs in the stock FiiO modules
 
-Problems found while reconstructing the 36 FiiO/Quectel private modules of FW 1.1.0 (`fiio-modules/`), by comparing the stock binaries and by testing on the device. The reconstruction keeps the stock behaviour on purpose, so every bug here is also in the reconstructed modules. This file only records them; nothing is fixed.
+Problems found while reconstructing the 36 FiiO/Quectel private modules of FW 1.1.0 (`fiio-modules/`), by comparing the stock binaries and by testing on the device. The reconstruction first kept the stock behaviour on purpose; these bugs are fixed in commit `236abe0`, items 10 and 11 being found while testing the fixes on the device (the stock modules still have them all). Each item says what was fixed, or that it was not. See "Device test after the fixes" for the results.
 
 Chinese version: [BUGS.md](BUGS.md)
 
@@ -19,10 +19,14 @@ dac_core_module, fiio-charger-manager, fiio_gpio_key, fiio_headset_jack, fiio_sw
 
 Seen on the device: after unloading goodix_gt9xx_ts, moving the HOLD switch makes `notifier_sw_hold` call the old `sw_hold_event_notifier_cb`, and the device reboots.
 
+**Fixed (`236abe0`)**: each of these 11 modules unregisters all of its notifiers with `fiio_unregister_client()` on remove.
+
 ## 2. fiio_device and sysfs attribute registrations are never undone
 
 - `fiio_device_register()` without `fiio_device_unregister()`: aw35615_whole, cw221X_fuel_gauge, fiio-charger-manager, fiio_headset_jack, fusb302, led, msm_drm, sgm41510_charger. Any later `fiio_device_get_data_by_name()` walks over the freed entry. Worse, the pointers it returns get cached: power_board_m21, for example, keeps the fusb302 `charger_protocol_qti module` ops from its probe. Registering again cannot fix that.
 - `fiio_device_attribute_register()` without unregister: fusb302 (`cc_state`).
+
+**Fixed (`236abe0`)**: these 8 modules unregister their fiio_device on remove (msm_drm in `dsi_panel_put()`, through display-drivers patch `0003`; `symvers/fiio-private.symvers` gains the stock CRC of `fiio_device_unregister`), and fusb302 also unregisters `cc_state`. `fiio_device_unregister()` and `fiio_device_get_by_name()` now hold the list mutex. Cached pointers (such as the fusb302 ops power_board_m21 keeps) are not handled, so those modules still cannot be swapped on their own.
 
 ## 3. fiio_attr creates the sysfs files only at its probe
 
@@ -32,11 +36,18 @@ Seen on the device: after unloading goodix_gt9xx_ts, moving the HOLD switch make
 - after a module is unloaded (even one that unregisters), its old sysfs files stay, with `show`/`store` pointing into freed code, and a reloaded module gets no files;
 - unbinding `fiio_attr` on the device rebooted it at once (cause unknown; all 18 attribute sets on the list were valid at the time).
 
+**Fixed (`236abe0`)**: `fiio_primary_modules` now manages the files. At probe `fiio_attr` calls the new export `fiio_device_attribute_attach()`, which creates every registered set; sets registered later are created at once, and `fiio_device_attribute_unregister()` removes the files too. At remove `fiio_attr` calls `fiio_device_attribute_detach()`, which removes them all. Every list operation holds the mutex. The cause of the reboot on unbind was not found, but with the fix unbind and bind work on the device without a reboot.
+
+**Limitation**: re-created files get the default mode the driver defines. `/vendor/etc/init/hw/init.fiio.common.rc` sets them to `0666` only at boot, so after unbinding and binding `fiio_attr` or reloading a module the system services cannot write them (`EACCES` in logcat). With `ts_screen_off` unwritable, for example, touch stays suspended and does not respond after the screen turns on. A reboot, or running the init.rc `chmod`s again, restores them.
+
 ## 4. goodix_gt9xx_ts
 
-- **Every boot**: `gtp_request_irq()` gets the IRQ with `request_threaded_irq()`, which leaves it enabled. It then sets `irq_is_disabled` to 1 and calls `gtp_irq_enable()`. The result is an `Unbalanced enable for IRQ 174` WARNING with a backtrace on every boot.
+- **Every boot**: `gtp_request_irq()` gets the IRQ with `request_threaded_irq()`, which leaves it enabled. It then sets `irq_is_disabled` to 1 and calls `gtp_irq_enable()`. The result is an `Unbalanced enable for IRQ <n>` WARNING (the IRQ number changes between boots, e.g. 175, 184, 188) with a backtrace on every boot.
 - `gtp_drv_remove()` calls `remove_proc_entry("gt9xx_config", gtp_config_proc)`, passing the entry as its own parent, so `/proc/gt9xx_config` is never removed. Reloading the module then prints a `remove_proc_entry: name 'gt9xx_config'` WARNING.
 - See also item 1 (sw_hold notifier).
+- Removed while the screen is off (`power-off-sleep` has already disabled the regulators), `gtp_drv_remove()` calls `gtp_power_off()` again, giving an `unbalanced disables for eldo1_3v0` WARNING.
+
+**Fixed (`236abe0`)**: after `request_threaded_irq()` `irq_is_disabled` is set to 0 and `gtp_irq_enable()` is no longer called; `/proc/gt9xx_config` is removed with `proc_remove()`; remove unregisters the sw_hold notifier. Remove no longer powers off again when `POWER_OFF_MODE` is already set.
 
 ## 5. fusb302
 
@@ -49,6 +60,8 @@ Because power_board_m21 caches its ops, fusb302 cannot be swapped on its own at 
 
 **Every boot (behaviour)**: on 5V USB A-to-C chargers the CC attach is sometimes missed and charging does not start until the cable is replugged. Stock and reconstructed modules behave the same.
 
+**Fixed (`236abe0`)**: remove unregisters the fiio_device and `cc_state`, stops both hrtimers with `hrtimer_cancel()`, and only then destroys the workqueue. The missed CC attach has no known cause and is **not fixed**.
+
 ## 6. fiio_wakeup
 
 - `event_work` (a delayed work) reschedules itself from `fiio_check_wakeup_work()`, and `fiio_wakeup_module_remove()` never cancels it.
@@ -56,19 +69,60 @@ Because power_board_m21 caches its ops, fusb302 cannot be swapped on its own at 
 - Seen on the device: unloading the stock module and loading the **stock** one again reboots the device within a few seconds to a minute. Cancelling `event_work` before rmmod does not prevent it, so some other leftover remains unidentified.
 - `show_active_wakeup()` puts about 7 KB on the stack: two 2048-byte buffers plus `char tmp[100][32]`. The `tmp` index has no bound, so more than 100 wakeup sources overflow it. For names of 32 characters or more, `strncpy()` leaves no terminating NUL.
 
+**Fixed (`236abe0`)**: remove clears `send_event_flag`, calls `cancel_delayed_work_sync()`, releases the wakelock if held, calls `wakeup_source_unregister()` and frees `data`. `show_active_wakeup()` uses one buffer from `kzalloc()` and prints each name with `%.*s` instead of copying it into a fixed array (names are no longer cut at 31 characters). The other leftover behind the stock module's reboot after reloading was not found, but with the fix the device did not reboot within 60-75 s of an unload and reload.
+
 ## 7. fiio_adc_debug_module
 
 Its probe gets each channel with `devm_iio_channel_get()` and then calls `iio_channel_release()` on it by hand. On unbind devm releases the same channel again, a double release that corrupts memory. On the device, unloading it leads to random reboots.
+
+**Fixed (`236abe0`)**: probe and `set_adc_channel` use `iio_channel_get()` and release the channels themselves: a channel set again is released first, `release_adc_channel` sets it to NULL after releasing, and remove releases any channel still held and frees the list. Reading checks that the channel exists, and a failed `kzalloc()` no longer dereferences NULL.
 
 ## 8. fiio_externel_key
 
 `fiio_externel_key_init()` does not register the platform driver itself. It starts a kthread (named `my_kthread`) that sleeps 1 s and then registers it. Unloading the module within that second runs freed code, and init returns success before the driver is registered.
 
+**Fixed (`236abe0`)**: a delayed work registers the driver after the same 1 s; exit calls `cancel_delayed_work_sync()` first and unregisters only if the driver was registered. The 1 s delay is kept so probe timing does not change, so init still returns before the driver is registered. The driver's remove has its own problem, see item 10.
+
 ## 9. fiio_headset_jack
 
 `headset_jack_get_headset_state_name()` and `headset_jack_get_hs_valid_name()` return a local array on their own stack, which is gone once they return. `fiio_headset_jack_work()` and others print them with `%s`, so when the headset state changes, the `headset is …, valid is …` line in dmesg shows an empty string or garbage. It only affects the log, but it reads a dead stack.
 
+**Fixed (`236abe0`)**: both now return constant strings (a table for the 16 `headset_state` combinations), with the text the stock module meant to print.
+
+## 10. fiio_externel_key: remove frees nothing
+
+Found while testing the item 8 fix on the device: `fiio_externel_key_remove()` only unregisters the attributes. It does not free the two IRQs (`externel_key_hold`, `externel_key_hall`) or the three GPIOs, and cancels no delayed work. `det_work` reschedules itself, so within seconds of an unload it runs freed code and the device reboots; a reload also fails to request the GPIOs, which are still taken. Probe also requests the IRQs before `INIT_DELAYED_WORK()`, so a handler could queue an uninitialised work.
+
+**Fixed (`236abe0`)**: the works are initialised before the IRQs are requested; only the GPIOs and IRQs actually obtained are recorded; remove frees the IRQs (with `disable_irq_wake()`), calls `cancel_delayed_work_sync()` on all 5 works, and frees the GPIOs and `data`.
+
+## 11. ts_core caches the touchscreen driver
+
+Found while testing the fixes on the device: at load ts_core stores the touchscreen driver's `struct ts_device` (goodix or hynitron) in its own `device_used` and never updates it. When the touchscreen module is unloaded, `ts_core_set_vaild_tp(…, false)` clears only the copy in `fiio_primary_modules`, and ts_core's `device_used` still points into the unloaded module. msm_drm calls `is_gesture_wakeup()` on every screen on and off, which calls the freed `get_gesture_enable()`, and the device reboots (seen when turning the screen on after unloading goodix, and when turning it off after reloading goodix).
+
+**Fixed (`236abe0`)**: `get_vaild_tp_name()`, `is_gesture_wakeup()` and the three sysfs attributes look up the current driver with `ts_core_get_vaild_tp()` on every call; `is_gesture_wakeup()` also checks that `get_gesture_enable` is set.
+
+## Device test after the fixes
+
+The fixed modules (`236abe0`) written to an M21:
+
+- Boot: all 310 modules load, with no BUG/Oops, unknown symbols or version errors. Boot WARNINGs go from 5 to 4: the goodix `Unbalanced enable for IRQ` is gone, and the other 4 (three cw221X attributes, `cw_batt_id`, `cw_batt_capacity` and `cw_batt_soh`, with write permission but no `store`, and a device link) are as with stock. Attributes registered after `fiio_attr` probes get their files at once.
+- Unload and reload at runtime (without `fiio_unload_fixup`):
+
+| Module / action | Stock | Fixed |
+|---|---|---|
+| fiio_adc_debug_module | random reboots after unloading | two unload/load cycles work; its attribute files go and come back |
+| fiio_wakeup | reboots within a minute of reloading | no reboot within 60-75 s of an unload and load; the wakeup source list is fine |
+| fiio_externel_key | reboots within seconds of unloading (item 10) | unload, load, and unload within 1 s of loading all work; no reboot within 60 s |
+| unbind/bind `fiio_attr` | reboots at once | works: unbind removes every attribute file, bind brings all 79 back |
+| goodix_gt9xx_ts | HOLD after unloading reboots (item 1), screen on reboots (item 11) | HOLD and screen off/on while unloaded work; after reloading, touch, HOLD, suspend and resume work |
+
+Playback through 4.4 mm balanced headphones (FLAC, 24-bit/96 kHz, in FiiO Music) works, with the DAC at 96 kHz; on plugging in, the log shows `headset is bal 4.4mm, , valid is balance`, the strings fixed by item 9. A 24-bit/192 kHz FLAC played in Google Files goes out of AudioFlinger at 192 kHz (float) and reaches the DAC at 192 kHz.
+
+Binding `fiio_attr` again repeats the WARNINGs for the three cw221X attributes (a stock attribute definition problem, harmless). Modules whose pointers other modules cache, such as fusb302 (item 2), were not tested.
+
 ## Runtime swap results
+
+This section and the next (boot-time swap) are results from before the fixes (the reconstruction that behaves like stock); the results after the fixes are in the previous section.
 
 | Module | Result |
 |---|---|
@@ -80,9 +134,9 @@ Its probe gets each channel with `devm_iio_channel_get()` and then calls `iio_ch
 
 ## Boot-time swap results (written to vendor_dlkm)
 
-31 reconstructed modules in vendor_dlkm: goodix_gt9xx_ts, hynitron_touch, ts_core, lcd_id, fiio_gpio_key, fiio_externel_key, fiio_sw_hold, fiio_wakeup, fiio_config, led, fiio_snd_soc_dummy_dai, the 4 debug/test modules, and fiio_primary_modules, fiio_underlay_modules, extcon-quec, gw-fpga, fpga_interface, fpga_audio_interface, cs43198, fiio_headset_jack, dac_core_module, anolog_board_m21, cw221X_fuel_gauge, fiio-charger-manager, sgm41510_charger, power_board_m21, fusb302 and aw35615_whole. The device boots, all 310 modules load, and the boot WARNINGs are the same as with the stock modules. Touch, keys, HOLD, charging and the charging LED, USB and charger plugging, and 3.5mm headphone playback and plugging all work (4.4mm balanced output not tested).
+31 reconstructed modules in vendor_dlkm: goodix_gt9xx_ts, hynitron_touch, ts_core, lcd_id, fiio_gpio_key, fiio_externel_key, fiio_sw_hold, fiio_wakeup, fiio_config, led, fiio_snd_soc_dummy_dai, the 4 debug/test modules, and fiio_primary_modules, fiio_underlay_modules, extcon-quec, gw-fpga, fpga_interface, fpga_audio_interface, cs43198, fiio_headset_jack, dac_core_module, anolog_board_m21, cw221X_fuel_gauge, fiio-charger-manager, sgm41510_charger, power_board_m21, fusb302 and aw35615_whole. The device boots, all 310 modules load, and the boot WARNINGs are the same as with the stock modules. Touch, keys, HOLD, charging and the charging LED, USB and charger plugging, and 3.5mm headphone playback and plugging all work (4.4mm balanced output was not tested at this stage; it was tested after the fixes, see "Device test after the fixes").
 
-gpiolib-quectel, quectel_cci_driver, quectel_cci_test, q_check_kernel_client and aw95016 load from vendor_boot, and the stock camera.ko imports Quectel symbols whose CRCs differ from the reconstructed ones, so they stay stock.
+gpiolib-quectel, quectel_cci_driver, quectel_cci_test, q_check_kernel_client and aw95016 load from vendor_boot, and the stock camera.ko imports Quectel symbols whose CRCs differ from the reconstructed ones, so they stay stock at this stage (the second round below swaps them together with camera.ko).
 
 ### Full swap, first round (stock camera and Quectel modules kept)
 
@@ -95,8 +149,8 @@ The first full swap hung at the boot screen with nothing in pstore. Bisecting th
 All 259 vendor_boot and 226 vendor_dlkm modules are rebuilt ones, including camera, the Quectel modules and aw95016; only mmrm_test_module (no public source) stays stock. The stock vendor_boot, vendor_dlkm and vbmeta were first written back to record a stock boot log on the same 5.15.220-m21 kernel, then the rebuilt images were written and compared:
 
 - The device boots, all 310 modules load and the list matches stock; the 5 boot WARNINGs are at the same places as with stock modules; no BUG/Oops, unknown symbols or version mismatches. The other differences are only probe order and timing (deferred probe retries, input device numbers).
-- Tested working: touch, volume and playback keys, HOLD, 3.5 mm playback, Bluetooth playback, USB plug/unplug and charging, and switching desktop mode on and off. The 4.4 mm balanced output, DSD playback and the camera are not tested; neither is hynitron touch (the test unit uses goodix, and hynitron reports `not this touchscreen` at probe).
+- Tested working: touch, volume and playback keys, HOLD, 3.5 mm playback, Bluetooth playback, USB plug/unplug and charging, and switching desktop mode on and off. The 4.4 mm balanced output (tested only after the fixes, see "Device test after the fixes") and DSD playback are not tested (the M21 has no camera, so camera.ko was only checked to load); neither is hynitron touch (the test unit uses goodix, and hynitron reports `not this touchscreen` at probe).
 
 On the first test, wired playback at 96 kHz and above failed (Bluetooth was fine): the audio HAL got EINVAL from hw_params when opening PCM 14 (`MI2S-LPAIF_VA-RX-PRIMARY`), and the player fell back to 48 kHz. Playing silent WAVs with `agmplay` on the device confirmed it: the stock modules open 44.1/48/96/192 kHz, the rebuilt ones fail at 96 kHz and above. The cause is the `msm-stub-rx` rates on that DAI link: the public source has `SNDRV_PCM_RATE_8000_48000`, while the stock stub_dlkm has 8–768 kHz plus DSD formats. The difference is only in the data of the `snd_soc_dai_driver`, so the compare tool reported IDENTICAL (the same kind of difference as pinctrl-khaje above).
 
-Every named `.data`/`.rodata` object of every module was then compared with stock, which found and fixed the fiio_snd_soc_dummy_dai rates and DSD formats, power_board_m21's `is_had_dmode` (without it desktop mode does nothing), ts_core's `suppress_bind_attrs` and the `KEY_F11` in hynitron_touch's gesture key table. After the fixes (audio-kernel `0005`), `agmplay` opens 96/192 kHz, Apple Music streams at 44.1/48/96 kHz reach the DAC at their own rate (real 192 kHz content has not been played yet), and charging stops when desktop mode is turned on and resumes when it is turned off (not run on the stock modules, but `is_had_dmode` now matches stock).
+Every named `.data`/`.rodata` object of every module was then compared with stock, which found and fixed the fiio_snd_soc_dummy_dai rates and DSD formats, power_board_m21's `is_had_dmode` (without it desktop mode does nothing), ts_core's `suppress_bind_attrs` and the `KEY_F11` in hynitron_touch's gesture key table. After the fixes (audio-kernel `0005`), `agmplay` opens 96/192 kHz, Apple Music streams at 44.1/48/96 kHz reach the DAC at their own rate (real 192 kHz content was only played after the fixes, see "Device test after the fixes"), and charging stops when desktop mode is turned on and resumes when it is turned off (not run on the stock modules, but `is_had_dmode` now matches stock).

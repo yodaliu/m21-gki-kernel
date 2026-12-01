@@ -10,7 +10,7 @@ The M21 kernel itself does not need any of this, because it loads the stock modu
 
 Chinese version with full detail: [README.md](README.md)
 
-Known bugs in the stock FiiO modules, which the reconstruction keeps on purpose: [BUGS_EN.md](BUGS_EN.md)
+Known bugs in the stock FiiO modules, fixed in `236abe0`: [BUGS_EN.md](BUGS_EN.md)
 
 ## Usage
 
@@ -64,7 +64,7 @@ Verdicts:
 - Techpack Kbuild files are re-indented and their bare `export` lines dropped, so GNU make 4.4 can parse them.
 - `mmrm_test_module` is not built because its source is not public.
 - qcacld is built with `TARGET_BUILD_VARIANT=user` and `WLAN_CTRL_NAME=wlan`, like stock: the user build drops crash inject, pktlog and TX descriptor dup detection, and `WLAN_CTRL_NAME` adds the `qcwlanstate` char device the framework uses to switch Wi-Fi on and off.
-- msm_drm imports `fiio_device_register` and `fiio_device_get_data_by_name` from the FiiO private module `fiio_primary_modules`. `symvers/fiio-private.symvers` holds their export CRCs (ABI metadata only) and is passed in `KBUILD_EXTRA_SYMBOLS`, so msm_drm records the same CRCs as stock. camera likewise resolves its gpiolib-quectel and quectel_cci_driver imports through `symvers/quectel.symvers`.
+- msm_drm imports `fiio_device_register` and `fiio_device_get_data_by_name` from the FiiO private module `fiio_primary_modules`, plus `fiio_device_unregister`, added by the bug fixes (stock msm_drm does not import it). `symvers/fiio-private.symvers` holds their export CRCs (ABI metadata only) and is passed in `KBUILD_EXTRA_SYMBOLS`, so msm_drm records the same CRCs as the stock `fiio_primary_modules`. camera likewise resolves its gpiolib-quectel and quectel_cci_driver imports through `symvers/quectel.symvers`.
 - The `techpacks` step ends by building `fiio-modules`, rewritten from Ghidra decompilation and the stock DWARF: 36 modules in one Kbuild pass (shared headers in `include/fiio/`), so the others resolve their imports from `fiio_primary_modules` directly. Per-module bases and results are under [Limitations](#limitations).
 - The export CRCs of the reconstructed modules match stock (46 in `fiio_primary_modules`, 8 in fiio_config, 4 in fiio_underlay_modules, 2 in aw35615_whole, and one each in fiio_sw_hold, cw221X_fuel_gauge, aw95016 and quectel_cci_test), with these exceptions: gw-fpga `fpga_ctrl_power_by_mode` (8 of 9 match; the stock fpga_audio_interface imports it, so the rebuilt gw-fpga cannot be mixed with the stock fpga_audio_interface); gpiolib-quectel (9 of 11: `quectel_get_named_gpio` and `quectel_gpio_register_dev` expand `struct device_node`, which the stock kernel apparently defines differently); quectel_cci_driver (2 of 9: the other 7 carry camera types from a private Quectel header that cannot be recovered from the binary, so the rebuilt Quectel modules cannot be mixed with the stock camera.ko). q_check_kernel_client reproduces stock, where genksyms produced no CRC for `quectel_kernel_model_check`. genksyms CRCs depend on which headers each .c includes, so the `#include` lists were tuned against the stock CRCs (for example `dac_dai.h` uses `sound/asound.h`, not `sound/pcm.h`).
 
@@ -124,7 +124,7 @@ This is a static ABI and metadata check. It does not test probing or behaviour o
 
 ### Limitations
 
-The 36 FiiO/Quectel private modules have no public source; all were rewritten from Ghidra decompilation and the stock DWARF (the 4 Quectel modules have no DWARF, so they were rewritten from decompilation and disassembly only, with structs and headers taken from the stock camera.ko DWARF). Results below; the figures in parentheses are matching functions / total functions. Unless noted, exports, imports and strings match stock.
+The 36 FiiO/Quectel private modules have no public source; all were rewritten from Ghidra decompilation and the stock DWARF (the 4 Quectel modules have no DWARF, so they were rewritten from decompilation and disassembly only, with structs and headers taken from the stock camera.ko DWARF). Results below; the figures in parentheses are matching functions / total functions. Unless noted, exports, imports and strings match stock. These results (and the files in `results/`) are from before the [BUGS_EN.md](BUGS_EN.md) fixes, when the reconstruction behaved like stock; after `236abe0` the functions it touches differ in size, `fiio_primary_modules` also exports `fiio_device_attribute_attach`/`_detach`, and msm_drm also imports `fiio_device_unregister`.
 
 #### IDENTICAL (25)
 
@@ -182,4 +182,4 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
   | quectel_cci_driver | 2/9 | `quectel_cci_load_result`, and `quectel_cci_register_subdev` with `typedef int (*subdev_probe)(void *)`. The other 7 use camera types that the stock Quectel header seems to define itself, and those cannot be recovered from the binary |
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
-- **Hardware testing**: the FiiO changes are rewritten from decompilation. Every rebuilt module except mmrm_test_module (259 in vendor_boot, 226 in vendor_dlkm, including camera, the Quectel modules and aw95016) has been written to an M21 together and its logs compared with the stock modules on the same kernel (results in [BUGS_EN.md](BUGS_EN.md)). The 4.4 mm balanced output, DSD playback, real 192 kHz content, the camera and hynitron touch (the test unit uses goodix) are not tested yet. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
+- **Hardware testing**: the FiiO changes are rewritten from decompilation. Every rebuilt module except mmrm_test_module (259 in vendor_boot, 226 in vendor_dlkm, including camera, the Quectel modules and aw95016) has been written to an M21 together and its logs compared with the stock modules on the same kernel; after the [BUGS_EN.md](BUGS_EN.md) fixes (`236abe0`) it was written again and tested with runtime unloads and reloads (results in BUGS_EN.md). DSD playback and hynitron touch (the test unit uses goodix) are not tested yet (the M21 has no camera, so camera.ko was only checked to load); the 4.4 mm balanced output and real 192 kHz content were tested on the fixed build. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
