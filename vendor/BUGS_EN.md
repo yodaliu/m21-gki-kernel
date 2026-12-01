@@ -84,19 +84,19 @@ Its probe gets each channel with `devm_iio_channel_get()` and then calls `iio_ch
 
 gpiolib-quectel, quectel_cci_driver, quectel_cci_test, q_check_kernel_client and aw95016 load from vendor_boot, and the stock camera.ko imports Quectel symbols whose CRCs differ from the reconstructed ones, so they stay stock.
 
-### Full swap (vendor_boot + vendor_dlkm)
+### Full swap, first round (stock camera and Quectel modules kept)
 
 255 rebuilt modules in vendor_boot and 225 in vendor_dlkm; only camera, mmrm_test_module, gpiolib-quectel, quectel_cci_driver, quectel_cci_test and aw95016 stay stock. The device boots, all 310 modules load, with no symbol or version errors and no probe failures; Wi-Fi, Bluetooth and the audio HAL work (the other functions have not been re-tested one by one).
 
 The first full swap hung at the boot screen with nothing in pstore. Bisecting the vendor_boot modules found pinctrl-khaje: the public source reserves GPIOs 0–3 and 14–17 (for TrustZone on the Qualcomm reference design), while the stock module reserves none, and the M21 uses those pins early in boot. The difference is only in data tables (functions, strings, exports and imports are the same), so the comparison tool rated it IDENTICAL. With `patches/kernel_platform/msm-kernel/0016` the tables match stock, .text/.rodata/.data are byte-identical, and the full swap boots.
 
-### Full swap (every rebuilt module except mmrm_test_module)
+### Full swap, second round (every rebuilt module except mmrm_test_module)
 
 All 259 vendor_boot and 226 vendor_dlkm modules are rebuilt ones, including camera, the Quectel modules and aw95016; only mmrm_test_module (no public source) stays stock. The stock vendor_boot, vendor_dlkm and vbmeta were first written back to record a stock boot log on the same 5.15.220-m21 kernel, then the rebuilt images were written and compared:
 
 - The device boots, all 310 modules load and the list matches stock; the 5 boot WARNINGs are at the same places as with stock modules; no BUG/Oops, unknown symbols or version mismatches. The other differences are only probe order and timing (deferred probe retries, input device numbers).
-- Tested working: touch, volume and playback keys, HOLD, 3.5 mm playback, Bluetooth playback, USB plug/unplug and charging, and switching desktop mode on and off. The 4.4 mm balanced output, DSD playback and the camera are not tested.
+- Tested working: touch, volume and playback keys, HOLD, 3.5 mm playback, Bluetooth playback, USB plug/unplug and charging, and switching desktop mode on and off. The 4.4 mm balanced output, DSD playback and the camera are not tested; neither is hynitron touch (the test unit uses goodix, and hynitron reports `not this touchscreen` at probe).
 
 On the first test, wired playback at 96 kHz and above failed (Bluetooth was fine): the audio HAL got EINVAL from hw_params when opening PCM 14 (`MI2S-LPAIF_VA-RX-PRIMARY`), and the player fell back to 48 kHz. Playing silent WAVs with `agmplay` on the device confirmed it: the stock modules open 44.1/48/96/192 kHz, the rebuilt ones fail at 96 kHz and above. The cause is the `msm-stub-rx` rates on that DAI link: the public source has `SNDRV_PCM_RATE_8000_48000`, while the stock stub_dlkm has 8–768 kHz plus DSD formats. The difference is only in the data of the `snd_soc_dai_driver`, so the compare tool reported IDENTICAL (the same kind of difference as pinctrl-khaje above).
 
-Every named `.data`/`.rodata` object of every module was then compared with stock, which found and fixed the fiio_snd_soc_dummy_dai rates and DSD formats, power_board_m21's `is_had_dmode` (without it desktop mode does nothing), ts_core's `suppress_bind_attrs` and the `KEY_F11` in hynitron_touch's gesture key table. After the fixes (audio-kernel `0005`), `agmplay` opens 96/192 kHz, an Apple Music 96 kHz/24-bit stream reaches the DAC unchanged, and charging stops and resumes with desktop mode as with stock.
+Every named `.data`/`.rodata` object of every module was then compared with stock, which found and fixed the fiio_snd_soc_dummy_dai rates and DSD formats, power_board_m21's `is_had_dmode` (without it desktop mode does nothing), ts_core's `suppress_bind_attrs` and the `KEY_F11` in hynitron_touch's gesture key table. After the fixes (audio-kernel `0005`), `agmplay` opens 96/192 kHz, Apple Music streams at 44.1/48/96 kHz reach the DAC at their own rate (real 192 kHz content has not been played yet), and charging stops when desktop mode is turned on and resumes when it is turned off (not run on the stock modules, but `is_had_dmode` now matches stock).

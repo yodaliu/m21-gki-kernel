@@ -204,7 +204,7 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 #### 其他限制
 
 - **power_supply 標頭**：原廠 kernel 的 `enum power_supply_property` 在 68 插入 `POWER_SUPPLY_PROP_CHARGING_ENABLED`，之後的值都比 GKI 大 1，`include/fiio/fiio_power_supply.h` 用原廠的編號。原廠的 `struct power_supply_config`（0x30）和 `struct power_supply_desc`（0x60）沒有 `ANDROID_KABI_RESERVE`，GKI 版各多 8 位元組，所以 charger manager 結構在 0x478 之後的位移都差 8，`fiio_charger_manager_probe` 也大 12 位元組。這是 kernel 標頭的差異，模組端無法修正。
-- **資料區剩下的差異**：power_supply_desc 的大小（同上，標頭差異）；qca_cld3_wlan 的 `wlan_hdd_wifi_config_policy` 原廠 82 項、重建版 87 項，兩個 vendor command 的 `maxattr` 跟著不同（重建版的 `qca_vendor.h` 屬性較多，只是多接受幾個設定屬性）。hynitron_touch 不同晶片檔裡同名的 static 表（`fw_module`、`hyn_xx_fw`）只是編譯器編號順序不同，內容相同。
+- **資料區剩下的差異**：power_supply_desc 的大小（同上，標頭差異）；qca_cld3_wlan 的 `wlan_hdd_wifi_config_policy` 原廠 82 項、重建版 87 項，使用它的 `SET_WIFI_CONFIGURATION`、`GET_WIFI_CONFIGURATION`（subcmd 74、75）的 `maxattr` 也是 81 對 86（重建版的 `qca_vendor.h` 屬性較多，只是多接受 5 個設定屬性）。hynitron_touch 不同晶片檔裡同名的 static 表（`fw_module`、`hyn_xx_fw`）只是編譯器編號順序不同，內容相同。
 - **韌體不收錄**：gw-fpga 的 FPGA bitstream 和 hynitron_touch 的觸控韌體都不在本 repo，建置時由 `scripts/extract-gw-fpga-firmware.py`、`scripts/extract-hynitron-firmware.py` 從原廠模組取出並產生標頭；找不到原廠模組時改用全零的資料建置（只能用於比對）。
 - **Quectel 導出 CRC**（camera.ko 導入這些符號，所以重建的 Quectel 模組不能和原廠 camera.ko 混用；重建的 camera.ko 記錄的是重建版的 CRC，要一起替換）：
 
@@ -215,4 +215,4 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
   | quectel_cci_driver | 2/9 | `quectel_cci_load_result`，以及用 `typedef int (*subdev_probe)(void *)` 的 `quectel_cci_register_subdev`。另外 7 個含 camera 型別，原廠 Quectel 標頭應該自帶一份，內容無法從 binary 還原 |
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
-- **上機實測**：還原的 FiiO 修改是依反編譯結果重寫的。除了 mmrm_test_module，全部重建模組（vendor_boot 259 個、vendor_dlkm 226 個，含 camera、Quectel 模組與 aw95016）已同時寫進 M21 實測，並和同一個 kernel 下的原廠模組 log 比對（結果見 [BUGS.md](BUGS.md)）。4.4mm 平衡輸出、DSD 播放、相機與 hynitron 觸控（測試機用的是 goodix）尚未實測。寫進裝置前務必備份原廠分區，風險自負。
+- **上機實測**：還原的 FiiO 修改是依反編譯結果重寫的。除了 mmrm_test_module，全部重建模組（vendor_boot 259 個、vendor_dlkm 226 個，含 camera、Quectel 模組與 aw95016）已同時寫進 M21 實測，並和同一個 kernel 下的原廠模組 log 比對（結果見 [BUGS.md](BUGS.md)）。4.4mm 平衡輸出、DSD 播放、實際 192 kHz 音源、相機與 hynitron 觸控（測試機用的是 goodix）尚未實測。寫進裝置前務必備份原廠分區，風險自負。

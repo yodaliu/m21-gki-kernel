@@ -84,19 +84,19 @@ vendor_dlkm 換入 31 個重建模組：goodix_gt9xx_ts、hynitron_touch、ts_co
 
 gpiolib-quectel、quectel_cci_driver、quectel_cci_test、q_check_kernel_client、aw95016 由 vendor_boot 載入，而且原廠 camera.ko 導入的 Quectel 符號 CRC 與重建版不同，所以保留原廠版。
 
-### 全部替換（vendor_boot + vendor_dlkm）
+### 全部替換：第一輪（保留原廠 camera 與 Quectel 模組）
 
 vendor_boot 換入 255 個、vendor_dlkm 換入 225 個重建模組，只保留原廠的 camera、mmrm_test_module、gpiolib-quectel、quectel_cci_driver、quectel_cci_test、aw95016。開機正常，310 個模組全部載入，沒有符號或版本錯誤，也沒有 probe 失敗；Wi‑Fi、藍牙、audio HAL 正常（其餘功能尚未逐項實測）。
 
 第一次全部替換時卡在開機畫面，pstore 沒有記錄。以二分法逐批替換 vendor_boot 模組，找到原因是 pinctrl-khaje：公開原始碼把 GPIO 0–3、14–17 列為保留（高通參考設計給 TrustZone 用），原廠版不保留任何 GPIO，M21 在開機早期就要用到這些腳位。這個差異只在資料表裡，函式、字串、導出導入都相同，所以比對工具判為 IDENTICAL。`patches/kernel_platform/msm-kernel/0016` 把資料表改回原廠後，.text/.rodata/.data 與原廠逐 byte 相同，全部替換即可正常開機。
 
-### 全部替換（除了 mmrm_test_module 的全部重建模組）
+### 全部替換：第二輪（除了 mmrm_test_module 的全部重建模組）
 
 vendor_boot 259 個、vendor_dlkm 226 個全部換成重建模組，只保留原廠的 mmrm_test_module（原始碼沒有公開），含 camera、Quectel 模組與 aw95016。先寫回原廠的 vendor_boot、vendor_dlkm、vbmeta，在同一個 5.15.220-m21 kernel 下收集原廠模組的開機 log 當基準，再寫入重建版比對：
 
 - 開機正常，310 個模組全部載入，清單與原廠相同；開機 WARNING 5 個，位置與原廠相同；沒有 BUG/Oops、Unknown symbol 或版本不符。其餘差異只是 probe 順序與時序（deferred probe 重試次數、input 裝置編號）。
-- 實測正常：觸控、音量與播放鍵、HOLD、3.5mm 播放、藍牙播放、USB 拔插與充電、桌面模式開關。4.4mm 平衡輸出、DSD 播放、相機未測。
+- 實測正常：觸控、音量與播放鍵、HOLD、3.5mm 播放、藍牙播放、USB 拔插與充電、桌面模式開關。4.4mm 平衡輸出、DSD 播放、相機未測；hynitron 觸控也沒測到（測試機是 goodix，hynitron probe 時判定 `not this touchscreen`）。
 
 第一次實測時，有線播放 96 kHz 以上會失敗（藍牙正常）：audio HAL 開 PCM 14（`MI2S-LPAIF_VA-RX-PRIMARY`）時 hw_params 回 EINVAL，播放器只能退回 48 kHz。在裝置上用 `agmplay` 播靜音 WAV 確認：原廠模組 44.1/48/96/192 kHz 都能開，重建版 96 kHz 以上都失敗。原因是這條 DAI link 上 `msm-stub-rx` 的取樣率：公開原始碼是 `SNDRV_PCM_RATE_8000_48000`，原廠 stub_dlkm 是 8–768 kHz 並多了 DSD 格式。差異只在資料區的 `snd_soc_dai_driver`，所以比對工具判為 IDENTICAL（和上面的 pinctrl-khaje 同類）。
 
-之後把所有模組有名稱的 `.data`／`.rodata` 物件逐一和原廠比對，另外找到並修正：fiio_snd_soc_dummy_dai 的取樣率與 DSD 格式、power_board_m21 的 `is_had_dmode`（沒設時桌面模式完全不作用）、ts_core 的 `suppress_bind_attrs`、hynitron_touch 手勢按鍵表的 `KEY_F11`。修正後（audio-kernel `0005`）：`agmplay` 的 96/192 kHz 都能開；Apple Music 的 96 kHz/24-bit 串流原樣送到 DAC；開關桌面模式時充電的停止與恢復和原廠相同。
+之後把所有模組有名稱的 `.data`／`.rodata` 物件逐一和原廠比對，另外找到並修正：fiio_snd_soc_dummy_dai 的取樣率與 DSD 格式、power_board_m21 的 `is_had_dmode`（沒設時桌面模式完全不作用）、ts_core 的 `suppress_bind_attrs`、hynitron_touch 手勢按鍵表的 `KEY_F11`。修正後（audio-kernel `0005`）：`agmplay` 的 96/192 kHz 都能開；Apple Music 的 44.1/48/96 kHz 串流都以原取樣率送到 DAC（實際 192 kHz 的音源還沒播過）；開啟桌面模式時停止充電、關閉後恢復充電（原廠模組沒有做同樣的測試，但 `is_had_dmode` 已和原廠相同）。
