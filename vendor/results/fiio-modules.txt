@@ -1,10 +1,10 @@
 # FiiO/Quectel modules: stock vs rebuilt (scripts/compare-vendor-modules.py); reasons in README.md / README_EN.md
-anolog_board_m21            DIFFERENT  funcs 24/26 same-size, exports =, imports -0/+0, strings -0/+0
+anolog_board_m21            IDENTICAL  
 aw35615_whole               DIFFERENT  funcs 279/342 same-size, exports =, imports -0/+0, strings -1/+2
 aw95016                     CLOSE      funcs 46/48 same-size, exports =, imports -0/+0, strings -0/+0
 cs43198                     IDENTICAL  
 cw221X_fuel_gauge           CLOSE      funcs 21/22 same-size, exports =, imports -0/+0, strings -0/+0
-dac_core_module             CLOSE      funcs 64/67 same-size, exports =, imports -0/+0, strings -0/+0
+dac_core_module             CLOSE      funcs 65/67 same-size, exports =, imports -0/+0, strings -0/+0
 extcon_quec                 IDENTICAL  
 fiio_adc_debug_module       IDENTICAL  
 fiio_charger_manager        CLOSE      funcs 51/53 same-size, exports =, imports -0/+0, strings -0/+0
@@ -25,7 +25,7 @@ fusb302                     CLOSE      funcs 29/30 same-size, exports =, imports
 goodix_gt9xx_ts             CLOSE      funcs 76/78 same-size, exports =, imports -0/+0, strings -0/+0
 gpiolib_quectel             IDENTICAL  
 gw_fpga                     CLOSE      funcs 39/41 same-size, exports =, imports -0/+0, strings -0/+0
-hynitron_touch              DIFFERENT  funcs 191/220 same-size, exports =, imports -0/+0, strings -0/+0
+hynitron_touch              DIFFERENT  funcs 196/220 same-size, exports =, imports -0/+0, strings -0/+0
 lcd_id                      IDENTICAL  
 led                         IDENTICAL  
 power_board_m21             DIFFERENT  funcs 35/37 same-size, exports =, imports -0/+0, strings -0/+0
@@ -35,4 +35,4 @@ quectel_cci_test            IDENTICAL
 sgm41510_charger            DIFFERENT  funcs 31/33 same-size, exports =, imports -0/+0, strings -0/+0
 spi_test_driver             IDENTICAL  
 ts_core                     IDENTICAL  
-SUMMARY: CLOSE=7, DIFFERENT=5, IDENTICAL=24, total=36
+SUMMARY: CLOSE=7, DIFFERENT=4, IDENTICAL=25, total=36

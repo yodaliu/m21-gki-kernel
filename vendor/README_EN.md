@@ -31,6 +31,8 @@ The compare script checks:
 
 Compiler-generated `.cfi` and `.llvm.N` symbols are ignored.
 
+This comparison does not see data contents such as DAI sample rates or flags in driver structs, so an IDENTICAL module can still have data tables that differ from stock (pinctrl-khaje and msm-stub-rx below are examples). Every named `.data`/`.rodata` object of every module was therefore also compared with stock one by one using `llvm-readelf`; the differences found are fixed, and what remains is listed under "Other limitations".
+
 Verdicts:
 
 - **IDENTICAL**: everything above matches.
@@ -44,7 +46,7 @@ Verdicts:
 
 - The stock vermagic `5.15.41-gf7d0984aa5e2-dirty` names a non-public FiiO/Quectel commit.
 - The tag was chosen by building candidate tags and counting identical in-tree modules (206/218).
-- `patches/kernel_platform/msm-kernel/` holds 6 upstream commits stock carries beyond the tag (gcc-khaje SDCC floor ops, 4 WALT commits, f4a82a39 dwc3 core as syscore device), and 9 FiiO/Quectel changes reconstructed from the stock modules. `build-vendor-modules.sh` applies them, and skips them when already applied.
+- `patches/kernel_platform/msm-kernel/` holds 6 upstream commits stock carries beyond the tag (gcc-khaje SDCC floor ops, 4 WALT commits, f4a82a39 dwc3 core as syscore device), 10 FiiO/Quectel changes reconstructed from the stock modules (0007–0016), and the Quectel headers camera needs (0017). `build-vendor-modules.sh` applies them, and skips them when already applied.
 
 **Techpacks** come from manifest `AU_LINUX_ANDROID_LA.VENDOR.13.2.0.R1.11.00.00.925.127`.
 
@@ -71,8 +73,8 @@ Verdicts:
 | Set | Modules | IDENTICAL | CLOSE | DIFFERENT | MISSING |
 |---|---:|---:|---:|---:|---:|
 | msm-kernel in-tree | 218 | 216 | 2 | 0 | 0 |
-| techpacks | 57 | 49 | 6 | 1 | 1 |
-| Qualcomm total | 275 | 265 (96%) | 8 | 1 | 1 |
+| techpacks | 57 | 50 | 5 | 1 | 1 |
+| Qualcomm total | 275 | 266 (97%) | 7 | 1 | 1 |
 | FiiO/Quectel reverse-engineered (`fiio-modules/`) | 36 | 25 | 7 | 4 | 0 |
 
 **In-tree FiiO/Quectel changes, reconstructed** (patches 0007–0016):
@@ -96,26 +98,26 @@ The other two CLOSE modules: socinfo (error branches of `quec_get_image_version`
 
 | Techpack | Patches | Rebuilt |
 |---|---|---|
-| audio-kernel | revert 82ba6ff (snd card standby state) and 92a2717 (ion free lock); FiiO: on an APM close-all timeout, drop the fd list with `msm_audio_ion_free_fd_data()` instead of unmapping buffers the ADSP may still use; bengal machine driver routing (PRI MI2S RX to `fiio_codec`, SoC-driven I2S clocks and MCLK_2 with `qcom,mi2s-master`, `qcom,wcd-disabled`, external speaker GPIO and `Ext_Spk_Switch`) | all 26 IDENTICAL |
+| audio-kernel | revert 82ba6ff (snd card standby state) and 92a2717 (ion free lock); FiiO: on an APM close-all timeout, drop the fd list with `msm_audio_ion_free_fd_data()` instead of unmapping buffers the ADSP may still use; bengal machine driver routing (PRI MI2S RX to `fiio_codec`, SoC-driven I2S clocks and MCLK_2 with `qcom,mi2s-master`, `qcom,wcd-disabled`, external speaker GPIO and `Ext_Spk_Switch`); `msm-stub-rx` playback takes 8–768 kHz and DSD_U16_LE/DSD_U32_LE (the public source stops at 48 kHz, so the PRI MI2S RX link to the DAC refuses 96 kHz and up) | all 26 IDENTICAL |
 | securemsm-kernel | revert b5f2395 (qseecom 32-bit compat) | all IDENTICAL |
 | graphics-kernel | upstream 4d87657 (deferred_destroy NULL fix), revert 085a050 | msm_kgsl CLOSE (CFI jump-table numbering only) |
 | qcacld-3.0 | upstream 5a1d5c8 (ignore CSA to an invalid channel) and f0b7c74 (11BE AP connect fix); FiiO/Quectel: stop the RSO stop timer only on HO_FAILED or a successful RSO_STATUS (notif_params 0), with a log; log notif_params in roam events; a roam start in ROAMING_IN_PROG is not an error; `read_mac_addr_from_mac_file` defaults to 1 (MAC address from the mac file) | qca_cld3_wlan CLOSE (CFI jump-table numbering only) |
-| display-drivers | revert 5d6cec2 (stock keeps these error logs), revert a551760 (stock's rotator does not set `DMA_ATTR_SKIP_CPU_SYNC`); FiiO: in-cell touch reset `qcom,platform-tp-reset-gpio`, keep reset/disp_en on at power off during gesture wake-up, look up the touch driver's `ts module` data through `fiio_device_register` | msm_drm CLOSE (register allocation in `dsi_panel_power_on`) |
+| display-drivers | revert 5d6cec2 (stock keeps these error logs), revert a551760 (stock's rotator does not set `DMA_ATTR_SKIP_CPU_SYNC`); FiiO: in-cell touch reset `qcom,platform-tp-reset-gpio`, keep reset/disp_en on at power off during gesture wake-up, look up the touch driver's `ts module` data through `fiio_device_register` | msm_drm CLOSE (all function sizes match; only the numbering of LTO-renamed static functions differs) |
+| bt-kernel | FiiO: btfm_slim gets back the empty `btfm_slim_get_hwep_details` that stock has and the public source lacks | bt_fm_slim IDENTICAL |
 | camera-kernel | Quectel: a built-in aw95016 GPIO expander driver (compatible `awinic,aw95016_ex1`, debugfs `aw95016_ex1`, exports `extern_gpio_config_ex1`), a `cci-register` platform driver (`quectel,cci-register-to-kernel`, registers the CCI io functions with quectel_cci_driver), and the `quec-gpio-custom1`/`enable-quectel-gpio-custom1` sensor GPIO driven through gpiolib-quectel. Rebuilt from the stock DWARF (structs and line numbers) and decompilation; msm-kernel `0017` adds the 3 Quectel headers, and `symvers/quectel.symvers` resolves the `quectel_*` imports | camera DIFFERENT (1196/1240), see below |
 
-What still differs in camera: 11 cam_mem_mgr/cam_smmu functions come from a different camera-kernel version (stock is newer and imports `dma_buf_get_flags` and `_find_*_bit`), and 3 functions (`aw95016_gpio_test_store`, `i2c_write_multi_byte`, `cam_soc_util_get_dt_properties`) differ only in compiler scheduling.
+What still differs in camera: 11 cam_mem_mgr/cam_smmu functions come from a different camera-kernel version (stock is newer: it imports `dma_buf_get_flags`, while the rebuild also imports `_find_first_bit` and `_find_next_bit`), and 3 functions (`aw95016_gpio_test_store`, `i2c_write_multi_byte`, `cam_soc_util_get_dt_properties`) differ only in compiler scheduling. 70 of its 71 export CRCs match; the odd one, `cam_smmu_map_user_iova`, also comes from the version difference, and no stock module imports it.
 
 Each remaining CLOSE module was checked by disassembly:
 
 - ipam, msm_kgsl, qca_cld3_wlan: only the numbers in CFI jump-table names (`name.NNNN_jt`) differ; all sizes match.
 - rmnet_core: all function sizes match; the count comes from how the compare tool handles same-name static functions.
-- bt_fm_slim: stock has one extra empty function, `btfm_slim_get_hwep_details` (just `ret`, not exported), that the public source lacks.
-- msm_drm: `dsi_panel_power_on` differs only in register allocation.
+- msm_drm: all function sizes match; only the numbers of LTO-renamed static functions such as `_copy_from_user` and `readl` differ (for example `.7118` vs `.7119`).
 
 **CRC and load-order check** (`results/crc-verify.txt`): the 310 rebuilt modules (274 Qualcomm + 36 reconstructed FiiO) were swapped into the full stock partition trees (487 files) and checked with `scripts/verify-all-modules.py` against the 5.15.220-m21 `vmlinux.symvers`.
 
 - Stock passes.
-- With the rebuilt modules there are **0 CRC mismatches** (23,075 kernel and 2,431 inter-module references resolved; no import lacks a version record). The rebuilt aw95016 records the rebuilt gpiolib-quectel CRCs.
+- With the rebuilt modules there are **0 CRC mismatches** (23,088 kernel and 2,437 inter-module references resolved; no import lacks a version record). The rebuilt aw95016 records the rebuilt gpiolib-quectel CRCs.
 - Load order has no errors. The 4 qca_cld3_wlan load-order errors (`qcom_va_md_*` imports of the newer qcacld) went away with the stock-matching pin.
 
 This is a static ABI and metadata check. It does not test probing or behaviour on hardware.
@@ -142,7 +144,7 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
 | Module | Based on | Difference |
 |---|---|---|
 | gw-fpga | — | Gowin FPGA loader; same logic, only branch layout or register allocation in a few functions |
-| dac_core_module | — | Same as above |
+| dac_core_module (65/67) | — | Same as above |
 | cw221X_fuel_gauge (21/22) | — | Fuel gauge; the exported `extern_get_cap` CRC matches |
 | fiio-charger-manager (51/53) | — | Struct offsets shift by 8 (see the power_supply headers below) |
 | aw95016 (46/48) | DWARF of the aw95016.c copy inside the stock camera.ko | Awinic 16-pin I2C GPIO expander; the two chips (chip_index 2 is ex2, the other ex3) register their pins with gpiolib-quectel, debugfs `aw95016_ex2`/`aw95016_ex3`. Only two debugfs test functions allocate registers differently; `extern_gpio_config` CRC matches |
@@ -153,21 +155,23 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
 
 | Module | Based on | Difference |
 |---|---|---|
-| sgm41510_charger (31/33) | — | Charger IC |
-| power_board_m21 (35/37) | — | Power board |
-| hynitron_touch (193/220) | Public Hynitron driver V2.21, brought up to the stock V2.25 20260320; cst840u and cst76xx rewritten from cst66xx, cst923xx from cst92xx plus the 93xx page writes and chip table | Mostly register and stack allocation and inlining (the cst8xxT `set_workmode` is inlined into init/resum); the loop unrolling in the cst840u/cst76xx `set_workmode` now matches |
+| sgm41510_charger (31/33) | — | Charger IC; only `sgm41510_power_supply_init` and `sgm41510_usb_supply_init` differ, because of the power_supply header difference below |
+| power_board_m21 (35/37) | — | Power board; only `power_board_compensated_battery_temperature` (the battery temperature compensation code is not fully reconstructed) and `power_board_uac_charging_disabled` (one instruction: stock does not merge two identical printk calls) differ |
+| hynitron_touch (196/220) | Public Hynitron driver V2.21, brought up to the stock V2.25 20260320; cst840u and cst76xx rewritten from cst66xx, cst923xx from cst92xx plus the 93xx page writes and chip table | Mostly register and stack allocation and inlining (the cst8xxT `set_workmode` is inlined into init/resum); the loop unrolling in the cst840u/cst76xx `set_workmode` now matches |
 | aw35615_whole (279/342) | Awinic AW35615 Linux driver v1.7.4 (GPL-2.0, Awinic's port of the onsemi FUSB30x PD stack), taken back to the stock V1.1.0 | Mostly inlining (stock inlines the timer helpers and others into their callers) and register allocation, about 900 bytes; the string differences the compare tool reports are jump-table bytes in .rodata. The 2 export CRCs match |
 
 #### Main FiiO changes
 
 - **fusb302**: register access through `fiio_regmap_*`, no VBUS_EN extcon, a `charger_protocol_qti module` (power role, VBUS state, cc-only mode switch), VBUS kept across role switches (`preserve_vbus`), plug/OTG events sent through notifiers, a sysfs `cc_state`, and no PD sink negotiation after attaching as UFP (it only clears `work_continue`; the PD code is still there, and FiiO fixes the PD request at 5V/3A anyway).
 - **goodix_gt9xx_ts**: ts_core registration (`try_to_ping`, probe deferral on failure), 6 keys, `inversion-x`, `goodix,cfg-data-bk%d`/`goodix,cfg-data%d` chosen by the version id, touches dropped while the hold switch is on, a sysfs `gt9xx_gesture_enable`, and suspend/resume called by ts_core (no PM ops).
-- **hynitron_touch**: cst36xxes, cst8xxT, the core, sysfs (`hynselftest`) and gestures corrected to stock. `MODULE_IMPORT_NS(VFS_internal_...)` is needed for `kernel_read` on 5.15.220; the stock 5.15.41 does not have it.
+- **hynitron_touch**: cst36xxes, cst8xxT, the core, sysfs (`hynselftest`) and gestures corrected to stock (the gesture key table ends with an extra `KEY_F11`). `MODULE_IMPORT_NS(VFS_internal_...)` is needed for `kernel_read` on 5.15.220; the stock 5.15.41 does not have it.
 - **aw35615_whole**: the v1.7.4 extended messages (battery cap/status, manufacturer info, sink cap ext, revision, source info), the VBUS-only mode, the NULL checks in the timers and DPM getters and the extra logs are removed; the stock oscillator trim `ProtocolTrimOscFun`, the 121-entry PE state name table and the exported `aw_request_pr_swap`/`aw_request_dr_swap` are added. Port, PortConfig and the other structs follow the stock DWARF; the Type-C and PD state machines follow the decompilation.
+- **Fixes from the data comparison**: fiio_snd_soc_dummy_dai allows up to 768 kHz and the DSD formats; power_board_m21 sets `is_had_dmode` to true (without it the charger manager ignores desktop mode entirely); the ts_core platform driver sets `suppress_bind_attrs`. These change data only, so the function comparison is unchanged.
 
 #### Other limitations
 
 - **power_supply headers**: the stock kernel inserts `POWER_SUPPLY_PROP_CHARGING_ENABLED` at 68 in `enum power_supply_property`, so every later value is GKI + 1; `include/fiio/fiio_power_supply.h` uses the stock numbering. The stock `struct power_supply_config` (0x30) and `struct power_supply_desc` (0x60) have no `ANDROID_KABI_RESERVE`, while the GKI ones are 8 bytes larger, so charger-manager fields after 0x478 shift by 8 and `fiio_charger_manager_probe` is 12 bytes larger. That comes from the kernel headers and cannot be fixed in the module.
+- **Remaining data differences**: the power_supply_desc size (the header difference above); qca_cld3_wlan's `wlan_hdd_wifi_config_policy` has 82 entries in stock and 87 in the rebuild, and the `maxattr` of two vendor commands follows (the rebuild's `qca_vendor.h` has more attributes, so it only accepts a few more config attributes). In hynitron_touch, the same-named static tables of different chip files (`fw_module`, `hyn_xx_fw`) only swap compiler numbering; their contents match.
 - **Firmware not included**: the gw-fpga FPGA bitstream and the hynitron_touch firmware are not in this repo. `scripts/extract-gw-fpga-firmware.py` and `scripts/extract-hynitron-firmware.py` copy them at build time from the stock modules into generated headers; without the stock modules they build with all-zero data (good for comparison only).
 - **Quectel export CRCs** (camera.ko imports these symbols, so the rebuilt Quectel modules cannot be mixed with the stock camera.ko; the rebuilt camera.ko records the rebuilt CRCs, so swap them together):
 
@@ -178,4 +182,4 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
   | quectel_cci_driver | 2/9 | `quectel_cci_load_result`, and `quectel_cci_register_subdev` with `typedef int (*subdev_probe)(void *)`. The other 7 use camera types that the stock Quectel header seems to define itself, and those cannot be recovered from the binary |
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
-- **Hardware testing**: the FiiO changes are rewritten from decompilation. 31 of the FiiO modules have been written to vendor_dlkm and tested on an M21 (results in [BUGS_EN.md](BUGS_EN.md)). All other rebuilt modules (including every Qualcomm module) except camera, the Quectel modules, aw95016 and mmrm_test_module have also been written to vendor_boot and vendor_dlkm together and boot-tested; the rebuilt camera.ko with the Quectel code has not been tested on a device yet. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
+- **Hardware testing**: the FiiO changes are rewritten from decompilation. Every rebuilt module except mmrm_test_module (259 in vendor_boot, 226 in vendor_dlkm, including camera, the Quectel modules and aw95016) has been written to an M21 together and its logs compared with the stock modules on the same kernel (results in [BUGS_EN.md](BUGS_EN.md)). The 4.4 mm balanced output, DSD playback, the camera and hynitron touch (the test unit uses goodix) are not tested yet. Back up the stock partitions before writing any of them to a device; you do so at your own risk.

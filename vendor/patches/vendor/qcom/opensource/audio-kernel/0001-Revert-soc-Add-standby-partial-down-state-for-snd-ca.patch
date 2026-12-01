@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: yodaliu <yodaliu@gmail.com>
 Date: Fri, 27 Nov 2026 12:55:32 +0800
-Subject: [PATCH 1/4] Revert "soc: Add standby/partial-down state for snd card"
+Subject: [PATCH 1/5] Revert "soc: Add standby/partial-down state for snd card"
 
 This reverts commit 82ba6fff452f30d68e216d088f0c5ac208f2b389.
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: yodaliu <yodaliu@gmail.com>
 Date: Fri, 27 Nov 2026 12:55:32 +0800
-Subject: [PATCH 4/4] asoc: bengal: FiiO M21 audio routing
+Subject: [PATCH 4/5] asoc: bengal: FiiO M21 audio routing
 
 - PRI MI2S RX plays to the FiiO DAC (fiio_codec / fiio HiFi, CPU DAI
   fiio-snd-soc-dummy-dai); no WSA speaker amp on the RX DMA links.

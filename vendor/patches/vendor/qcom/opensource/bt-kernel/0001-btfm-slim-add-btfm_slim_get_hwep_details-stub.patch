@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: yodaliu <yodaliu@gmail.com>
+Date: Tue, 1 Dec 2026 13:53:31 +0800
+Subject: [PATCH] btfm: slim: add btfm_slim_get_hwep_details stub
+
+The stock FiiO M21 btfm_slim module contains an empty
+btfm_slim_get_hwep_details(), declared in btfm_slim.h; it is missing from
+the pinned bt-kernel commit. Add the stub so the rebuilt module matches.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ slimbus/btfm_slim.c | 4 ++++
+ slimbus/btfm_slim.h | 1 +
+ 2 files changed, 5 insertions(+)
+
+diff --git a/slimbus/btfm_slim.c b/slimbus/btfm_slim.c
+index a25febe..07c84b5 100644
+--- a/slimbus/btfm_slim.c
++++ b/slimbus/btfm_slim.c
+@@ -494,6 +494,10 @@ int btfm_slim_hw_deinit(struct btfmslim *btfmslim)
+ 	return ret;
+ }
+ 
++void btfm_slim_get_hwep_details(struct slim_device *dev, struct btfmslim *btfm_slim)
++{
++}
++
+ static int btfm_slim_status(struct slim_device *sdev,
+ 				enum slim_device_status status)
+ {
+diff --git a/slimbus/btfm_slim.h b/slimbus/btfm_slim.h
+index d3e0377..53ec7cc 100644
+--- a/slimbus/btfm_slim.h
++++ b/slimbus/btfm_slim.h
+@@ -92,6 +92,7 @@ int btfm_slim_hw_init(struct btfmslim *btfmslim);
+  * else: Fail
+  */
+ int btfm_slim_hw_deinit(struct btfmslim *btfmslim);
++void btfm_slim_get_hwep_details(struct slim_device *dev, struct btfmslim *btfm_slim);
+ 
+ /**
+  * btfm_slim_write: write value to pgd or ifd device

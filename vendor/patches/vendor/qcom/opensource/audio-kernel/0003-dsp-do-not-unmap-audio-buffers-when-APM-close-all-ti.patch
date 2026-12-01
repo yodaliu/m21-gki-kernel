@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: yodaliu <yodaliu@gmail.com>
 Date: Fri, 27 Nov 2026 12:55:32 +0800
-Subject: [PATCH 3/4] dsp: do not unmap audio buffers when APM close-all times
+Subject: [PATCH 3/5] dsp: do not unmap audio buffers when APM close-all times
  out
 
 spf_core_apm_close_all() now returns -1 when the ADSP does not answer. In that

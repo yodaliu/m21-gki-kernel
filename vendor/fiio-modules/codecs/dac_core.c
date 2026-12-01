@@ -78,6 +78,12 @@ static void snd_dac_report_dac_state(enum dac_event_type type)
 	fiio_notifier_call_chain(notifier_dac, 0, &notify_data);
 }
 
+static void snd_dac_dsd_unmute(struct snd_dac *dac)
+{
+	schedule_delayed_work(&dac->snd_dac_dsd_unmute_delay_work,
+			      msecs_to_jiffies(dac->anolog_board_module->dsd_unmute_delaytime));
+}
+
 static void snd_dac_dsd_cancel_unmute_work(struct snd_dac *dac)
 {
 	int ret;
@@ -170,14 +176,9 @@ static int snd_dac_dai_mute(struct snd_dac *dac, int mute)
 	if (dac_dai->system_work_mode == SYSTEM_MODE_MTP && !dac_dai->is_dsd)
 		dac->is_dac_mute = (mute == 1);
 
-	if (mute == 1) {
-		if (dac->anolog_board_module && dac->anolog_board_module->hw_mute)
-			dac->anolog_board_module->hw_mute(1);
-		report_playing_info(dac_dai->dev, 0, 0);
-	} else if (mute == 0) {
+	if (mute == 0) {
 		if (dac_dai->is_dsd)
-			schedule_delayed_work(&dac->snd_dac_dsd_unmute_delay_work,
-					      msecs_to_jiffies(dac->anolog_board_module->dsd_unmute_delaytime));
+			snd_dac_dsd_unmute(dac);
 		else if (dac_dai->system_work_mode == SYSTEM_MODE_HDMI_TX_ARC ||
 			 dac_dai->system_work_mode == SYSTEM_MODE_XMOS)
 			schedule_delayed_work(&dac->snd_dac_pcm_unmute_delay_work,
@@ -185,6 +186,10 @@ static int snd_dac_dai_mute(struct snd_dac *dac, int mute)
 		else
 			schedule_delayed_work(&dac->snd_dac_pcm_unmute_delay_work,
 					      msecs_to_jiffies(dac->anolog_board_module->dsd_unmute_delaytime));
+	} else if (mute == 1) {
+		if (dac->anolog_board_module && dac->anolog_board_module->hw_mute)
+			dac->anolog_board_module->hw_mute(1);
+		report_playing_info(dac_dai->dev, 0, 0);
 	}
 
 	return ret;
@@ -339,14 +344,15 @@ static int snd_dac_set_dai_mute(struct snd_soc_dai *dai, int mute, int stream)
 	pr_err("%s mute:%s\n", __func__, mute ? "ON" : "OFF");
 	dac = dai ? snd_soc_component_get_drvdata(dai->component) : g_dac;
 
-	if (mute == 0 || dac->dac_dai->system_work_mode != SYSTEM_MODE_SPDIF_RX_BYPASS) {
-		snd_dac_dai_mute(dac, mute);
-		if (is_xmos_hdmi_power_on(dac->dac_dai))
-			return 0;
-		snd_dac_dai_mute(dac, mute);
-	} else {
+	if (mute && dac->dac_dai->system_work_mode == SYSTEM_MODE_SPDIF_RX_BYPASS) {
 		pr_err("%s can't mute for spdif rx bypass mode!\n", __func__);
+		return 0;
 	}
+
+	snd_dac_dai_mute(dac, mute);
+	if (is_xmos_hdmi_power_on(dac->dac_dai))
+		return 0;
+	snd_dac_dai_mute(dac, mute);
 
 	return 0;
 }

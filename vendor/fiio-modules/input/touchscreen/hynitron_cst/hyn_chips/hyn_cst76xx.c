@@ -42,7 +42,7 @@ static const struct hyn_chip_series hyn_xx_fw[] = {
     {0,0,"",NULL}
 };
 
-static int cst76xx_updata_judge(u8 *p_fw, u16 len);
+static int cst76xx_updata_judge(u8 *p_fw, u32 len);
 static u32 cst76xx_read_checksum(void);
 static int cst76xx_enter_boot(void);
 static u32 cst76xx_fread_word(u32 addr);
@@ -109,14 +109,17 @@ static int cst76xx_read_file_addr(void)
 
 static u32 cst76xx_read_file_checksum(u8 *p_fw, u32 len)
 {
-    u32 config_checksum = *(u32*)(p_fw + 0x7FC);
-    u32 main_checksum = *(u32*)(p_fw + len - 4);
-    u32 cal_config_checksum,cal_main_checksum,f_check_all;
-    HYN_INFO("config_checksum %04x main_checksum %04x ",config_checksum,main_checksum);
-    cal_config_checksum = hyn_sum32(0x55,(u32*)p_fw,0x7FC/4);
+    u32 *main_checksum = (u32*)(p_fw + len - 4);
+    u32 *config_checksum = (u32*)(p_fw + 0x7FC);
+    u32 cal_config_checksum;
+    u32 cal_main_checksum;
+    u32 f_check_all;
+    int config_bin_len = 0x7FC;
+    HYN_INFO("config_checksum %04x main_checksum %04x ",*config_checksum,*main_checksum);
+    cal_config_checksum = hyn_sum32(0x55,(u32*)p_fw,config_bin_len/4);
     cal_main_checksum = hyn_sum32(0x55,(u32*)(p_fw + 0x800),(len - 0x804)/4);
-    if(cal_config_checksum == config_checksum && cal_main_checksum == main_checksum){
-        f_check_all = cal_config_checksum + cal_main_checksum + config_checksum + main_checksum - 0x55;
+    if(*config_checksum == cal_config_checksum && *main_checksum == cal_main_checksum){
+        f_check_all = cal_config_checksum + cal_main_checksum + *config_checksum + *main_checksum - 0x55;
         HYN_INFO("f_check_all %04x ",f_check_all);
         return f_check_all;
     }
@@ -392,7 +395,7 @@ static int cst76xx_enter_boot(void)
 
 static int cst76xx_updata_tpinfo(void)
 {
-    u8 buf[50] = {0};
+    u8 buf[60] = {0};
     struct tp_info *ic = &hyn_76xxdata->hw_info;
     int ret = 0;
     int retry = 4;
@@ -481,7 +484,7 @@ static u32 cst76xx_read_checksum(void)
     return chip_checksum;
 }
 
-static int cst76xx_updata_judge(u8 *p_fw, u16 len)
+static int cst76xx_updata_judge(u8 *p_fw, u32 len)
 {
     u32 f_checksum,f_fw_ver,f_ictype,f_fw_project_id;
     struct tp_info *ic = &hyn_76xxdata->hw_info;

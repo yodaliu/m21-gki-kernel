@@ -48,7 +48,8 @@ static const struct snd_soc_component_driver dummy_codec = {
 	.non_legacy_dai_naming	= 1,
 };
 
-#define STUB_RATES	SNDRV_PCM_RATE_8000_384000
+/* 8 kHz - 768 kHz: SNDRV_PCM_RATE_8000_384000 plus bits 15/16 (705.6/768 kHz) */
+#define STUB_RATES	0x1fffe
 #define STUB_FORMATS	(SNDRV_PCM_FMTBIT_S8 | \
 			SNDRV_PCM_FMTBIT_U8 | \
 			SNDRV_PCM_FMTBIT_S16_LE | \
@@ -58,7 +59,9 @@ static const struct snd_soc_component_driver dummy_codec = {
 			SNDRV_PCM_FMTBIT_U24_LE | \
 			SNDRV_PCM_FMTBIT_S32_LE | \
 			SNDRV_PCM_FMTBIT_U32_LE | \
-			SNDRV_PCM_FMTBIT_IEC958_SUBFRAME_LE)
+			SNDRV_PCM_FMTBIT_IEC958_SUBFRAME_LE | \
+			SNDRV_PCM_FMTBIT_DSD_U16_LE | \
+			SNDRV_PCM_FMTBIT_DSD_U32_LE)
 
 /*
  * Select these from Sound Card Manually

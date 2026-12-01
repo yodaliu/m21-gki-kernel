@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: yodaliu <yodaliu@gmail.com>
 Date: Fri, 27 Nov 2026 12:55:32 +0800
-Subject: [PATCH 2/4] Revert "dsp: add lock in ion free to avoid use after
+Subject: [PATCH 2/5] Revert "dsp: add lock in ion free to avoid use after
  free"
 
 This reverts commit 92a2717340b8be7bbe1b0de17c8f208afacb17cb.

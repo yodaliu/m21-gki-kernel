@@ -35,7 +35,7 @@ static int cst8xxT_init(struct hyn_ts_data* ts_data)
     hyn_8xxTdata->hw_info.ic_fw_checksum = cst8xxT_read_checksum();
     for(retry = 0; retry < 3; retry++){
         ret = hyn_wr_reg(hyn_8xxTdata,0xCA30,2,buf,2);
-        if(ret == 0 && (u8)(buf[0]+0x55) == buf[1]){
+        if(ret == 0 && buf[0]+0x55 == buf[1]){
             ts_data->hw_info.fw_module_id = buf[0];
             break;
         }
@@ -187,7 +187,7 @@ static uint32_t cst8xxT_read_checksum(void)
         }
         else if (i2c_buf[0] == 2){
             chip_checksum_ok = FALSE;
-            continue;
+            break;
         }
     }
 

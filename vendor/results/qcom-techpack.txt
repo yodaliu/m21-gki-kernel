@@ -3,9 +3,9 @@ audio_pkt_dlkm              IDENTICAL
 audio_prm_dlkm              IDENTICAL  
 audpkt_ion_dlkm             IDENTICAL  
 bolero_cdc_dlkm             IDENTICAL  
-bt_fm_slim                  CLOSE      funcs 30/31 same-size, exports =, imports -0/+0, strings -0/+0
+bt_fm_slim                  IDENTICAL  
 btpower                     IDENTICAL  
-camera                      DIFFERENT  funcs 1130/1240 same-size, exports !=, imports -20/+2, strings -150/+2
+camera                      DIFFERENT  funcs 1196/1240 same-size, exports =, imports -1/+2, strings -2/+1
 cnss_nl                     IDENTICAL  
 cnss_prealloc               IDENTICAL  
 cnss_utils                  IDENTICAL  
@@ -18,7 +18,8 @@ ipam                        CLOSE      funcs 1549/1568 same-size, exports =, imp
 ipanetm                     IDENTICAL  
 machine_dlkm                IDENTICAL  
 mbhc_dlkm                   IDENTICAL  
-msm_drm                     CLOSE      funcs 2658/2662 same-size, exports =, imports -0/+0, strings -0/+0
+mmrm_test_module            MISSING    
+msm_drm                     CLOSE      funcs 2659/2662 same-size, exports =, imports -0/+0, strings -0/+0
 msm_kgsl                    CLOSE      funcs 2146/2219 same-size, exports =, imports -0/+0, strings -0/+0
 msm_mmrm                    IDENTICAL  
 msm_video                   IDENTICAL  
@@ -54,4 +55,4 @@ wcd9xxx_dlkm                IDENTICAL
 wcd_core_dlkm               IDENTICAL  
 wlan_firmware_service       IDENTICAL  
 wsa881x_analog_dlkm         IDENTICAL  
-SUMMARY: CLOSE=6, DIFFERENT=1, IDENTICAL=49, MISSING=1 (mmrm_test_module), total=57
+SUMMARY: CLOSE=5, DIFFERENT=1, IDENTICAL=50, MISSING=1, total=57

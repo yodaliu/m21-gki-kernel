@@ -42,15 +42,16 @@ static const struct hyn_chip_series hyn_xx_fw[] = {
     {0,0,"",NULL}
 };
 
-static int cst840u_updata_judge(u8 *p_fw, u16 len);
+static int cst840u_updata_judge(u8 *p_fw, u32 len);
 static u32 cst840u_read_checksum(void);
 static int cst840u_enter_boot(void);
 static u32 cst840u_fread_word(u32 addr);
 static void cst840u_rst(void);
+static int cst840u_read_file_addr(u32 partno,u32 moduleId);
 
 static int cst840u_init(struct hyn_ts_data* ts_data)
 {
-    int ret = 0,i;
+    int ret = 0;
     u32 read_part_no,module_id;
     HYN_ENTER();
     hyn_840udata = ts_data;
@@ -70,19 +71,7 @@ static int cst840u_init(struct hyn_ts_data* ts_data)
     cst840u_rst(); //exit boot
     mdelay(50);
 
-    module_id = hyn_840udata->hw_info.fw_module_id;
-    if(module_id > 10) module_id = 0xffffffff;
-    for(i = 0; ;i++){
-        if( hyn_xx_fw[i].moudle_id == module_id)
-        {   hyn_840udata->fw_updata_addr = hyn_xx_fw[i].fw_bin;
-            HYN_INFO("chip %s match fw success ,partNo check is [%s]",hyn_xx_fw[i].chip_name,PART_NO_EN ? "enable":"disable");
-            break;
-        }
-        if(hyn_xx_fw[i].part_no == 0 && hyn_xx_fw[i].moudle_id == 0){
-            HYN_INFO("unknown chip or unknown moudle_id use hyn_xx_fw[0]");
-            break;
-        }
-    }
+    cst840u_read_file_addr(hyn_840udata->hw_info.ic_part_no,hyn_840udata->hw_info.fw_module_id);
 
     hyn_840udata->need_updata_fw = cst840u_updata_judge(hyn_840udata->fw_updata_addr,hyn_840udata->fw_updata_len);
     HYN_INFO("not need updata FW !!!");
@@ -359,7 +348,7 @@ static int cst840u_enter_boot(void)
 
 static int cst840u_updata_tpinfo(void)
 {
-    u8 buf[50] = {0};
+    u8 buf[60] = {0};
     struct tp_info *ic = &hyn_840udata->hw_info;
     int ret = 0;
     int retry = 4;
@@ -469,7 +458,7 @@ static u32 cst840u_read_checksum(void)
     return totalSum;
 }
 
-static int cst840u_updata_judge(u8 *p_fw, u16 len)
+static int cst840u_updata_judge(u8 *p_fw, u32 len)
 {
     u32 f_check_all,f_checksum,f_fw_ver,f_ictype,f_fw_project_id;
     u8 *p_data;
@@ -509,6 +498,25 @@ static int cst840u_updata_judge(u8 *p_fw, u16 len)
     return 0;
 }
 
+static int cst840u_read_file_addr(u32 partno,u32 moduleId)
+{
+    int i,ret = -1;
+    if(moduleId > 10) moduleId = 0xffffffff;
+    for(i = 0; ;i++){
+        if( hyn_xx_fw[i].moudle_id == moduleId)
+        {   hyn_840udata->fw_updata_addr = hyn_xx_fw[i].fw_bin;
+            HYN_INFO("chip %s match fw success ,partNo check is [%s]",hyn_xx_fw[i].chip_name,PART_NO_EN ? "enable":"disable");
+            ret = 0;
+            break;
+        }
+        if(hyn_xx_fw[i].part_no == 0 && hyn_xx_fw[i].moudle_id == 0){
+            HYN_INFO("unknown chip or unknown moudle_id use hyn_xx_fw[0]");
+            break;
+        }
+    }
+    return ret;
+}
+
 static int cst840u_erase_flash(u16 start_addr, u16 len, u16 type)
 {
     int ret = 0;
@@ -530,7 +538,8 @@ static int cst840u_updata_fw(u8 *bin_addr, u32 len)
     #define PKG_SIZE    (1024)
     int i,ret = -1, retry_fw= 4,pak_num;
 	u8 i2c_buf[PKG_SIZE+10] , *p_bin_addr;
-	u16 eep_addr = 0, eep_len;
+	u16 eep_addr = 0;
+	u32 eep_len;
     u32 fw_checksum = 0;
     HYN_ENTER();
     HYN_INFO("len = %d",len);

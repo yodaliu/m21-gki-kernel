@@ -218,6 +218,7 @@ static struct platform_driver ts_core_driver = {
 		.name = "ts_core_driver",
 		.owner = THIS_MODULE,
 		.of_match_table = ts_core_dt_match,
+		.suppress_bind_attrs = true,
 	},
 };
 

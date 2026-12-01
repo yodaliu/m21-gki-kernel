@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: yodaliu <yodaliu@gmail.com>
+Date: Tue, 1 Dec 2026 19:30:00 +0800
+Subject: [PATCH 5/5] asoc: codecs: msm_stub: FiiO M21 hi-res rates on msm-stub-rx
+
+The FiiO DAC link (MI2S-LPAIF_VA-RX-PRIMARY, PCM device 14) has
+msm-stub-rx among its DAIs. With the upstream 8-48 kHz limit the
+back end refuses hw_params above 48 kHz (AGM: "cannot set hw params:
+Invalid argument"), so 88.2 kHz and higher PCM never reach the DAC and
+DSD cannot be passed through.
+
+Allow 8 kHz - 768 kHz and the DSD_U16_LE/DSD_U32_LE formats on the
+msm-stub-rx playback stream, as in the stock FiiO M21 FW 1.1.0
+stub_dlkm (rates 0x1fffe, formats +DSD). msm-stub-tx is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ asoc/codecs/msm_stub.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/asoc/codecs/msm_stub.c b/asoc/codecs/msm_stub.c
+index 5fba493..77d9ce6 100644
+--- a/asoc/codecs/msm_stub.c
++++ b/asoc/codecs/msm_stub.c
+@@ -21,11 +21,14 @@ static struct snd_soc_dai_driver msm_stub_dais[] = {
+ 			.stream_name = "Playback",
+ 			.channels_min = 1,
+ 			.channels_max = 8,
+-			.rates = SNDRV_PCM_RATE_8000_48000,
++			/* 8 kHz - 768 kHz (bits 15/16, 705.6/768 kHz, unnamed in 5.15) */
++			.rates = 0x1fffe,
+ 			.formats = (SNDRV_PCM_FMTBIT_S16_LE |
+ 				    SNDRV_PCM_FMTBIT_S24_LE |
+ 				    SNDRV_PCM_FMTBIT_S24_3LE |
+-				    SNDRV_PCM_FMTBIT_S32_LE),
++				    SNDRV_PCM_FMTBIT_S32_LE |
++				    SNDRV_PCM_FMTBIT_DSD_U16_LE |
++				    SNDRV_PCM_FMTBIT_DSD_U32_LE),
+ 		},
+ 	},
+ 	{

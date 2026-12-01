@@ -13,16 +13,16 @@ Subject: [PATCH 3/3] disp: msm: dsi: FiiO M21 in-cell touch panel support
   the FiiO private modules.
 
 Reconstructed from the stock FiiO M21 FW 1.1.0 msm_drm; the rebuilt module
-matches it apart from register allocation in dsi_panel_power_on.
+matches it apart from the numbering of two LTO-renamed static helpers.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- msm/dsi/dsi_panel.c | 92 ++++++++++++++++++++++++++++++++++++++++++---
- msm/dsi/dsi_panel.h | 23 ++++++++++++
- 2 files changed, 109 insertions(+), 6 deletions(-)
+ msm/dsi/dsi_panel.c | 95 ++++++++++++++++++++++++++++++++++++++++++---
+ msm/dsi/dsi_panel.h | 23 +++++++++++
+ 2 files changed, 112 insertions(+), 6 deletions(-)
 
 diff --git a/msm/dsi/dsi_panel.c b/msm/dsi/dsi_panel.c
-index 09419692..7102172c 100644
+index 09419692..f9ac1009 100644
 --- a/msm/dsi/dsi_panel.c
 +++ b/msm/dsi/dsi_panel.c
 @@ -179,6 +179,9 @@ static int dsi_panel_gpio_release(struct dsi_panel *panel)
@@ -39,7 +39,7 @@ index 09419692..7102172c 100644
  	return dsi_panel_trigger_esd_attack_sub(r_config->reset_gpio);
  }
  
-+static struct ts_public_data *g_ts_module;
++struct ts_public_data *g_ts_module;
 +
 +static void dsi_panel_fiio_load_work(void)
 +{
@@ -92,39 +92,35 @@ index 09419692..7102172c 100644
  
  	if (!gpio_is_valid(r_config->reset_gpio))
  		goto skip_reset_gpio;
-@@ -289,6 +337,21 @@ static int dsi_panel_reset(struct dsi_panel *panel)
+@@ -289,6 +337,27 @@ static int dsi_panel_reset(struct dsi_panel *panel)
  				(r_config->sequence[i].sleep_ms * 1000) + 100);
  	}
  
 +	if (is_incell_lcd && gpio_is_valid(r_config->tp_reset_gpio)) {
 +		rc = gpio_direction_output(r_config->tp_reset_gpio, 1);
-+		if (rc)
-+			goto tp_rst_err;
++		if (rc) {
++			DSI_ERR("unable to set dir for tp rst gpio rc=%d\n", rc);
++			goto exit;
++		}
 +		usleep_range(20000, 20100);
 +		rc = gpio_direction_output(r_config->tp_reset_gpio, 0);
-+		if (rc)
-+			goto tp_rst_err;
++		if (rc) {
++			DSI_ERR("unable to set dir for tp rst gpio rc=%d\n", rc);
++			goto exit;
++		}
 +		usleep_range(20000, 20100);
 +		rc = gpio_direction_output(r_config->tp_reset_gpio, 1);
-+		if (rc)
-+			goto tp_rst_err;
++		if (rc) {
++			DSI_ERR("unable to set dir for tp rst gpio rc=%d\n", rc);
++			goto exit;
++		}
 +		usleep_range(50000, 50100);
 +	}
 +
  skip_reset_gpio:
  	if (gpio_is_valid(panel->bl_config.en_gpio)) {
  		rc = gpio_direction_output(panel->bl_config.en_gpio, 1);
-@@ -324,6 +387,9 @@ skip_reset_gpio:
- 
- exit:
- 	return rc;
-+tp_rst_err:
-+	DSI_ERR("unable to set dir for tp rst gpio rc=%d\n", rc);
-+	return rc;
- }
- 
- static int dsi_panel_set_pinctrl_state(struct dsi_panel *panel, bool enable)
-@@ -395,18 +461,21 @@ exit:
+@@ -395,18 +464,21 @@ exit:
  static int dsi_panel_power_off(struct dsi_panel *panel)
  {
  	int rc = 0;
@@ -151,7 +147,7 @@ index 09419692..7102172c 100644
  
  	if (gpio_is_valid(panel->reset_config.lcd_mode_sel_gpio))
  		gpio_set_value(panel->reset_config.lcd_mode_sel_gpio, 0);
-@@ -2385,14 +2454,16 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
+@@ -2385,14 +2457,16 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
  	int rc = 0;
  	const char *data;
  	struct dsi_parser_utils *utils = &panel->utils;
@@ -169,7 +165,7 @@ index 09419692..7102172c 100644
  	}
  
  	panel->reset_config.reset_gpio = utils->get_named_gpio(utils->data,
-@@ -2403,6 +2474,12 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
+@@ -2403,6 +2477,12 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
  			panel->reset_config.reset_gpio);
  	}
  
@@ -182,7 +178,7 @@ index 09419692..7102172c 100644
  	panel->reset_config.disp_en_gpio = utils->get_named_gpio(utils->data,
  						"qcom,5v-boost-gpio",
  						0);
-@@ -3728,6 +3805,9 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
+@@ -3728,6 +3808,9 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
  
  	drm_panel_add(&panel->drm_panel);
  

@@ -967,6 +967,7 @@ static void power_board_load_work(void)
 }
 
 static struct power_board_public_data power_board_d = {
+	.is_had_dmode = true,
 	.buck_charge_enable = power_board_buck_charge_start_charge,
 	.buck_charger_set_charge_current = power_board_buck_charger_set_charge_current,
 	.buck_charger_set_limit_current = power_board_buck_charger_set_limit_current,
