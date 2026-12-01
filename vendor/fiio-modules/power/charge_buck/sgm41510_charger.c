@@ -1483,6 +1483,8 @@ static int sgm41510_remove(struct i2c_client *client)
 {
 	struct sgm41510_device *sgm = i2c_get_clientdata(client);
 
+	fiio_unregister_client(notifier_vbus_detection_fiio, &sgm->fiio_vbus_nb);
+	fiio_device_unregister(&buck_charge_driver);
 	power_supply_unregister(sgm->charger);
 
 	if (!IS_ERR_OR_NULL(sgm->usb_phy))

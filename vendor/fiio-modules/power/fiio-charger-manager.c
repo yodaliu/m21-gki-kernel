@@ -2537,6 +2537,11 @@ static int fiio_charger_manager_remove(struct platform_device *pdev)
 	struct fiio_charger_manager *fcm = platform_get_drvdata(pdev);
 
 	fiio_device_attribute_unregister(charge_manager_attributes);
+	fiio_unregister_client(notifier_vbus_detection_fiio, &fcm->fiio_vbus_notifier);
+	fiio_unregister_client(notifier_vbus_detection_qti, &fcm->qti_vbus_notifier);
+	fiio_unregister_client(notifier_pump_irq, &fcm->pump_irq_notifier);
+	fiio_unregister_client(notifier_dmode_irq, &fcm->dmode_irq_notifier);
+	fiio_device_unregister(&fiio_charge_device_driver);
 
 	/* Remove from the list */
 	mutex_lock(&fcm_list_mtx);

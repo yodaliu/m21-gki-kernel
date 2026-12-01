@@ -467,6 +467,7 @@ static int fpga_probe(struct i2c_client *client,
 
 static int fpga_remove(struct i2c_client *client)
 {
+	fiio_unregister_client(notifier_fpga, &g_data->fiio_control_fpga_config_notifier);
 	fiio_device_unregister(&fpga_device_driver);
 	return 0;
 }

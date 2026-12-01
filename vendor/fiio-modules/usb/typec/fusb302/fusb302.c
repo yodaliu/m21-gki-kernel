@@ -3625,6 +3625,10 @@ static int fusb30x_remove(struct i2c_client *client)
 {
 	struct fusb30x_chip *chip = i2c_get_clientdata(client);
 
+	fiio_device_unregister(&charger_protocol_qti_driver);
+	fiio_device_attribute_unregister(fusb302_attributes);
+	hrtimer_cancel(&chip->timer_state_machine);
+	hrtimer_cancel(&chip->timer_mux_machine);
 	destroy_workqueue(chip->fusb30x_wq);
 	return 0;
 }

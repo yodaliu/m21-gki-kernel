@@ -668,6 +668,7 @@ static int fpga_interface_hal_remove(struct platform_device *pdev)
 {
 	pr_err("[%s] enter ... \n", __func__);
 
+	fiio_unregister_client(notifier_fpga, &g_fpga->fiio_control_fpga_config_notifier);
 	fiio_device_attribute_unregister(fpga_hal_attrs);
 	fiio_device_unregister(&fpga_device_driver);
 

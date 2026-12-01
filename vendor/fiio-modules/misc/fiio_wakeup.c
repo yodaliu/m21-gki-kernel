@@ -105,38 +105,29 @@ static void fiio_wakeup_relax_lock(char *relax_mode_name)
 
 
 
+#define FIIO_WAKEUP_SOURCES_LEN	2048
+
 static int show_active_wakeup(void)
 {
-	int ret;
-	char active_wakeup_sources[2048];
-	char tmp_active_wakeup_sources[2048];
-	/* pm_get_active_wakeup_sources() lists names separated by spaces */
+	/*
+	 * pm_get_active_wakeup_sources() writes "Pending Wakeup Sources: "
+	 * and then each name followed by a space; the first three words are
+	 * not sources
+	 */
+	char *sources;
+	char *p, *p1;
+	int i = 0;
 
+	sources = kzalloc(FIIO_WAKEUP_SOURCES_LEN, GFP_KERNEL);
+	if (!sources)
+		return -ENOMEM;
 
+	pm_get_active_wakeup_sources(sources, FIIO_WAKEUP_SOURCES_LEN);
+	for (p = sources; (p1 = strchr(p, ' ')) != NULL; p = p1 + 1, i++)
+		pr_err("wakeup_source[%d] = %.*s\n", i, (int)(p1 - p), p);
 
-	int i = 0, j;
-	char tmp[100][32];
-	char *p1;
-	char *p = active_wakeup_sources;
-
-	memset(active_wakeup_sources, 0, sizeof(active_wakeup_sources));
-	pm_get_active_wakeup_sources(active_wakeup_sources, sizeof(active_wakeup_sources));
-	memset(tmp, 0, sizeof(tmp));
-	while ((p1 = strchr(p, ' ')) != NULL) {
-		int len = strlen(p) - strlen(p1);
-
-		strncpy(tmp[i], p, len > 31 ? 32 : len);
-		p = p1 + 1;
-		i++;
-	}
-
-	for (j = 0; j < i; j++)
-		pr_err("wakeup_source[%d] = %s\n", j, tmp[j]);
-
-	ret = i - 3;
-	(void)tmp_active_wakeup_sources;
-
-	return ret;
+	kfree(sources);
+	return i - 3;
 }
 
 static ssize_t screen_state_show(struct device *dev,
@@ -263,10 +254,17 @@ static int fiio_wakeup_module_probe(struct platform_device *pdev)
 
 static int fiio_wakeup_module_remove(struct platform_device *pdev)
 {
-	struct device *dev = NULL;
+	struct fiio_wakeup_module *data = platform_get_drvdata(pdev);
 
 	fiio_device_attribute_unregister(fiio_wakeup_module_attributes);
-	(void)dev;
+	data->send_event_flag = false;
+	cancel_delayed_work_sync(&data->event_work);
+	if (fiiok_wakelock_counter > 0)
+		fiio_wakeup_relax_lock(FIIO_WAKEUP_NAME);
+	wakeup_source_unregister(fiiok_wakelock);
+	fiiok_wakelock = NULL;
+	g_data = NULL;
+	kfree(data);
 	return 0;
 }
 

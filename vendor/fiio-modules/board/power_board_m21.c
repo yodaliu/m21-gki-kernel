@@ -1070,6 +1070,8 @@ static int power_board_platform_remove(struct platform_device *pdev)
 {
 	struct power_board_priv *data = platform_get_drvdata(pdev);
 
+	fiio_unregister_client(notifier_vbus_detection_fiio, &data->fiio_host_nb);
+	fiio_unregister_client(notifier_vbus_detection_qti, &data->qti_host_nb);
 	fiio_device_unregister(&power_board_device_driver);
 	cancel_delayed_work_sync(&data->power_get_module_work);
 

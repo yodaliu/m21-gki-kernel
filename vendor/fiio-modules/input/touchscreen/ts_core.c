@@ -32,28 +32,42 @@ struct ts_core_pdata {
 
 static struct ts_core_pdata *g_data;
 
+/*
+ * The touchscreen driver currently marked vaild. It is looked up on every
+ * call, not taken from device_used, which still points into a touchscreen
+ * module after that module is unloaded.
+ */
+static struct ts_device *ts_core_used(void)
+{
+	return ts_core_get_vaild_tp();
+}
+
 static char *get_vaild_tp_name(void)
 {
-	if (!g_data || !g_data->device_used)
+	struct ts_device *ts = ts_core_used();
+
+	if (!ts)
 		return "";
 
-	return g_data->device_used->name;
+	return ts->name;
 }
 
 static bool is_gesture_wakeup(void)
 {
-	if (!g_data || !g_data->device_used)
+	struct ts_device *ts = ts_core_used();
+
+	if (!ts || !ts->get_gesture_enable)
 		return false;
 
-	return g_data->device_used->get_gesture_enable();
+	return ts->get_gesture_enable();
 }
 
 static ssize_t touchscreen_name_show(struct device *dev, struct device_attribute *attr,
 				     char *buf)
 {
-	struct ts_core_pdata *data = g_data;
+	struct ts_device *ts = ts_core_used();
 
-	sprintf(buf, "%s\n", data->device_used ? data->device_used->name : "NULL");
+	sprintf(buf, "%s\n", ts ? ts->name : "NULL");
 
 	return strlen(buf) + 2;
 }
@@ -61,15 +75,15 @@ static ssize_t touchscreen_name_show(struct device *dev, struct device_attribute
 static ssize_t gesture_enable_store(struct device *dev, struct device_attribute *attr,
 				    const char *buf, size_t size)
 {
-	struct ts_core_pdata *data = g_data;
+	struct ts_device *ts = ts_core_used();
 
-	if (data->device_used && data->device_used->gesture_enable) {
+	if (ts && ts->gesture_enable) {
 		if (buf[0] == '0') {
 			pr_err("[%s] disable gesture !", __func__);
-			data->device_used->gesture_enable(false);
+			ts->gesture_enable(false);
 		} else if (buf[0] == '1') {
 			pr_err("[%s] enable gesture !", __func__);
-			data->device_used->gesture_enable(true);
+			ts->gesture_enable(true);
 		}
 	}
 
@@ -79,15 +93,15 @@ static ssize_t gesture_enable_store(struct device *dev, struct device_attribute 
 static ssize_t screen_off_store(struct device *dev, struct device_attribute *attr,
 				const char *buf, size_t size)
 {
-	struct ts_core_pdata *data = g_data;
+	struct ts_device *ts = ts_core_used();
 
-	if (data->device_used && data->device_used->screen_off) {
+	if (ts && ts->screen_off) {
 		if (buf[0] == '0') {
 			pr_err("[%s] screen on !", __func__);
-			data->device_used->screen_off(false);
+			ts->screen_off(false);
 		} else if (buf[0] == '1') {
 			pr_err("[%s] screen off !", __func__);
-			data->device_used->screen_off(true);
+			ts->screen_off(true);
 		}
 	}
 

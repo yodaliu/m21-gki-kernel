@@ -721,30 +721,39 @@ static void fiio_thx_therm_det_work(struct work_struct *work)
 	}
 }
 
-static char *headset_jack_get_headset_state_name(int headset_state)
-{
-	char headset_state_name[64];
-	char buf[64];
+#define HS_35	"single 3.5mm, "
+#define HS_635	"single 6.35mm, "
+#define HS_25	"bal 2.5mm, "
+#define HS_44	"bal 4.4mm, "
 
-	sprintf(headset_state_name, "%s%s%s%s%s",
-		(headset_state & 0x1) ? "single 3.5mm, " : "",
-		(headset_state & 0x2) ? "single 6.35mm, " : "",
-		(headset_state & 0x4) ? "bal 2.5mm, " : "",
-		(headset_state & 0x8) ? "bal 4.4mm, " : "",
-		headset_state ? "" : "none");
-	return strcpy(buf, headset_state_name);
+/* names of the output jacks in headset_state bits 0-3 */
+static const char * const headset_state_names[16] = {
+	"",				HS_35,
+	HS_635,				HS_35 HS_635,
+	HS_25,				HS_35 HS_25,
+	HS_635 HS_25,			HS_35 HS_635 HS_25,
+	HS_44,				HS_35 HS_44,
+	HS_635 HS_44,			HS_35 HS_635 HS_44,
+	HS_25 HS_44,			HS_35 HS_25 HS_44,
+	HS_635 HS_25 HS_44,		HS_35 HS_635 HS_25 HS_44,
+};
+
+static const char *headset_jack_get_headset_state_name(int headset_state)
+{
+	if (!headset_state)
+		return "none";
+	return headset_state_names[headset_state & 0xf];
 }
 
-static char *headset_jack_get_hs_valid_name(int hs_valid)
+static const char *headset_jack_get_hs_valid_name(int hs_valid)
 {
-	char hs_valid_name[64];
-	char *name = hs_valid_name;
-
-	sprintf(name, "%s%s%s",
-		hs_valid == 3 ? "single" : "",
-		hs_valid == 0xc ? "balance" : "",
-		hs_valid ? "" : "none");
-	return name;
+	if (!hs_valid)
+		return "none";
+	if (hs_valid == 3)
+		return "single";
+	if (hs_valid == 0xc)
+		return "balance";
+	return "";
 }
 
 static void fiio_headset_jack_work(struct work_struct *work)
@@ -1210,6 +1219,10 @@ static int fiio_headset_jack_remove(struct platform_device *pdev)
 	struct headset_data *data = platform_get_drvdata(pdev);
 
 	pr_err("[%s] enter ... \n", __func__);
+	fiio_unregister_client(notifier_dac, &data->dac_event_notifier);
+	fiio_unregister_client(notifier_user_config, &data->user_config_event_notifier);
+	fiio_unregister_client(notifier_output_mode, &data->output_mode_event_notifier);
+	fiio_device_unregister(&headset_jack_driver);
 	fiio_device_attribute_unregister(headset_attrs);
 	cancel_delayed_work_sync(&data->jack_work);
 	return 0;

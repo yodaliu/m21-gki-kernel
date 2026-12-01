@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Creates every attribute set on g_fiio_attrs_list (fiio_primary_modules)
- * on the fiio_attr platform device.
+ * The fiio_attr platform device holds the files of every attribute set
+ * registered with fiio_device_attribute_register() (fiio_primary_modules).
  */
 #define pr_fmt(fmt) "[fiio_attr]: " fmt
 
@@ -12,72 +12,18 @@
 
 #include "fiio_underlay.h"
 
-/*
- * A set that fails is rolled back and reported; the result is that of the
- * last set.
- */
-static int fiio_device_attribute_create(struct device *dev)
-{
-	struct fiio_device_attribute *fattr;
-	int error = 0;
-	int i;
-
-	list_for_each_entry(fattr, &g_fiio_attrs_list, list) {
-		for (i = 0; i < fattr->num_attr; i++) {
-			error = device_create_file(dev, &fattr->attrs[i]);
-			if (error)
-				break;
-		}
-
-		if (error) {
-			printk("[%s] create file (%s) failed!\n", __func__, fattr->attrs->attr.name);
-			while (--i >= 0)
-				device_remove_file(dev, &fattr->attrs[i]);
-		} else {
-			printk("[%s] create file (%s) successed!\n", __func__, fattr->attrs->attr.name);
-		}
-	}
-
-	return error;
-}
-
-static int fiio_device_attribute_remove(struct device *dev)
-{
-	struct fiio_device_attribute *fattr;
-	int i;
-
-	list_for_each_entry(fattr, &g_fiio_attrs_list, list) {
-		for (i = 0; i < fattr->num_attr; i++)
-			device_remove_file(dev, &fattr->attrs[i]);
-	}
-
-	return 0;
-}
-
 static int fiio_attr_remove(struct platform_device *pdev)
 {
-	fiio_device_attribute_remove(&pdev->dev);
+	fiio_device_attribute_detach(&pdev->dev);
 	return 0;
 }
 
 static int fiio_attr_probe(struct platform_device *pdev)
 {
-	struct device *dev = &pdev->dev;
-	int ret;
-
 	pr_err("%s start...", __func__);
-
-	ret = fiio_device_attribute_create(dev);
-	if (ret)
-		goto ATTR_ERROR;
-
+	fiio_device_attribute_attach(&pdev->dev);
 	pr_err("%s end ", __func__);
 	return 0;
-
-ATTR_ERROR:
-	pr_err("\033[40;31m attr register failed !!!\033[0m \n");
-	fiio_device_attribute_remove(dev);
-	return ret;
 }
 
 static const struct of_device_id fiio_attr_dt_match[] = {

@@ -333,6 +333,7 @@ static int fiio_externel_key_gpio_init(struct ext_key_data *data)
 		ret = gpio_request(data->detsw_en, "detsw_en");
 		if (ret < 0) {
 			pr_err("%s: (detsw_en) pin request fail\n", __func__);
+			data->detsw_en = -EINVAL;
 			return ret;
 		}
 		gpio_direction_output(data->detsw_en, 0);
@@ -345,15 +346,18 @@ static int fiio_externel_key_gpio_init(struct ext_key_data *data)
 		ret = gpio_request(data->outside_hold, "outside_hold");
 		if (ret < 0) {
 			pr_err("[%s] outside_hold (%d) gpio request fail\n", __func__, data->outside_hold);
+			data->outside_hold = -EINVAL;
 			return ret;
 		}
 		gpio_direction_input(data->outside_hold);
 		data->gpio_irq = gpio_to_irq(data->outside_hold);
-		/* the result is not checked */
 		ret = request_threaded_irq(data->gpio_irq, NULL, externel_key_irq_handler,
 				     IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
 				     "externel_key_hold", data);
-		enable_irq_wake(data->gpio_irq);
+		if (ret)
+			data->gpio_irq = 0;
+		else
+			enable_irq_wake(data->gpio_irq);
 	}
 
 	data->hall_det = of_get_named_gpio(np, "hall_det_gpio", 0);
@@ -361,6 +365,7 @@ static int fiio_externel_key_gpio_init(struct ext_key_data *data)
 		ret = gpio_request(data->hall_det, "hall_det");
 		if (ret < 0) {
 			pr_err("[%s] hall_det (%d) gpio request fail\n", __func__, data->hall_det);
+			data->hall_det = -EINVAL;
 			return ret;
 		}
 		gpio_direction_input(data->hall_det);
@@ -368,7 +373,10 @@ static int fiio_externel_key_gpio_init(struct ext_key_data *data)
 		ret = request_threaded_irq(data->hall_irq, NULL, externel_hall_irq_handler,
 				     IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
 				     "externel_key_hall", data);
-		enable_irq_wake(data->hall_irq);
+		if (ret)
+			data->hall_irq = 0;
+		else
+			enable_irq_wake(data->hall_irq);
 	}
 
 	return 0;
@@ -442,15 +450,20 @@ static int fiio_externel_key_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, data);
 	data->pdev = pdev;
 	data->dev = dev;
+	/* nothing requested yet, for remove */
+	data->detsw_en = -EINVAL;
+	data->outside_hold = -EINVAL;
+	data->hall_det = -EINVAL;
 
-	if (dev->of_node)
-		fiio_externel_key_gpio_init(data);
-
+	/* before the IRQs, whose handlers queue these works */
 	INIT_DELAYED_WORK(&data->hold_irq_work, ext_key_hold_irq_work_func);
 	INIT_DELAYED_WORK(&data->hall_irq_work, ext_key_hall_irq_work_func);
 	INIT_DELAYED_WORK(&data->det_work, ext_key_det_work_func);
 	INIT_DELAYED_WORK(&data->long_press_work1, ext_key_long_press_work1_func);
 	INIT_DELAYED_WORK(&data->long_press_work2, ext_key_long_press_work2_func);
+
+	if (dev->of_node)
+		fiio_externel_key_gpio_init(data);
 
 	ret = fiio_device_attribute_register(externel_keys_attributes,
 					     ARRAY_SIZE(externel_keys_attributes));
@@ -465,7 +478,31 @@ static int fiio_externel_key_probe(struct platform_device *pdev)
 
 static int fiio_externel_key_remove(struct platform_device *pdev)
 {
+	struct ext_key_data *data = platform_get_drvdata(pdev);
+
 	fiio_device_attribute_unregister(externel_keys_attributes);
+	if (data->gpio_irq > 0) {
+		disable_irq_wake(data->gpio_irq);
+		free_irq(data->gpio_irq, data);
+	}
+	if (data->hall_irq > 0) {
+		disable_irq_wake(data->hall_irq);
+		free_irq(data->hall_irq, data);
+	}
+	/* det_work re-arms itself; cancel_delayed_work_sync() stops that too */
+	cancel_delayed_work_sync(&data->hold_irq_work);
+	cancel_delayed_work_sync(&data->hall_irq_work);
+	cancel_delayed_work_sync(&data->det_work);
+	cancel_delayed_work_sync(&data->long_press_work1);
+	cancel_delayed_work_sync(&data->long_press_work2);
+	if (gpio_is_valid(data->detsw_en))
+		gpio_free(data->detsw_en);
+	if (gpio_is_valid(data->outside_hold))
+		gpio_free(data->outside_hold);
+	if (gpio_is_valid(data->hall_det))
+		gpio_free(data->hall_det);
+	g_ext_key_data = NULL;
+	kfree(data);
 	return 0;
 }
 
@@ -485,27 +522,34 @@ static struct platform_driver fiio_externel_key_driver = {
 	},
 };
 
-/* the driver registers a second after load, from its own thread */
-struct task_struct *externel_key_task;
-int externel_key_thread_func(void *data)
+/*
+ * the driver registers a second after load, as in the stock module, but from
+ * a delayed work that module exit cancels
+ */
+static bool externel_key_registered;
+
+static void externel_key_register_work_func(struct work_struct *work)
 {
-	msleep(1000);
-	platform_driver_register(&fiio_externel_key_driver);
-	return 0;
+	if (platform_driver_register(&fiio_externel_key_driver))
+		pr_err("[%s] platform_driver_register failed\n", __func__);
+	else
+		externel_key_registered = true;
 }
+static DECLARE_DELAYED_WORK(externel_key_register_work, externel_key_register_work_func);
 
 static int __init fiio_externel_key_init(void)
 {
 	pr_err("[%s] enter ... \n", __func__);
-	externel_key_task = kthread_create(externel_key_thread_func, NULL, "my_kthread");
-	wake_up_process(externel_key_task);
+	schedule_delayed_work(&externel_key_register_work, msecs_to_jiffies(1000));
 	return 0;
 }
 
 static void __exit fiio_externel_key_exit(void)
 {
 	pr_err("[%s] enter ... \n", __func__);
-	platform_driver_unregister(&fiio_externel_key_driver);
+	cancel_delayed_work_sync(&externel_key_register_work);
+	if (externel_key_registered)
+		platform_driver_unregister(&fiio_externel_key_driver);
 }
 
 module_init(fiio_externel_key_init);

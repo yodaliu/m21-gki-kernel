@@ -495,6 +495,7 @@ static int leds_platform_remove(struct platform_device *pdev)
 {
 	pr_err("[%s] enter ... \n", __func__);
 	fiio_device_attribute_unregister(led_attributes);
+	fiio_device_unregister(&led_driver);
 	return 0;
 }
 

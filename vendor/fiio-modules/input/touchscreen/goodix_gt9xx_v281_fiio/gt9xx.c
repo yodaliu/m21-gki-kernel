@@ -1411,7 +1411,8 @@ static int gtp_create_file(struct goodix_ts_data *ts)
 	return 0;
 
 exit_free_config_proc:
-	remove_proc_entry(GT91XX_CONFIG_PROC_FILE, gtp_config_proc);
+	proc_remove(gtp_config_proc);
+	gtp_config_proc = NULL;
 	return -ENODEV;
 }
 
@@ -1612,9 +1613,9 @@ static int gtp_request_irq(struct goodix_ts_data *ts)
 				"Failed to request irq %d\n", ts->client->irq);
 			return ret;
 		}
-		ts->pdata->irq_is_disabled = 1;
+		/* request_threaded_irq() leaves the IRQ enabled */
+		ts->pdata->irq_is_disabled = 0;
 		ts->pdata->use_irq = 1;
-		gtp_irq_enable(ts);
 	} else { /* use hrtimer */
 		dev_info(&ts->client->dev, "No hardware irq, use hrtimer\n");
 		hrtimer_init(&ts->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
@@ -2213,9 +2214,11 @@ static int gtp_drv_remove(struct i2c_client *client)
 {
 	struct goodix_ts_data *ts = i2c_get_clientdata(client);
 
+	fiio_unregister_client(notifier_sw_hold, &ts->sw_hold_notifier);
 	gtp_work_control_enable(ts, false);
 
-	remove_proc_entry(GT91XX_CONFIG_PROC_FILE, gtp_config_proc);
+	proc_remove(gtp_config_proc);
+	gtp_config_proc = NULL;
 
 	sysfs_remove_group(&client->dev.kobj, &gtp_attr_group);
 
@@ -2236,7 +2239,9 @@ static int gtp_drv_remove(struct i2c_client *client)
 	if (gpio_is_valid(ts->pdata->irq_gpio))
 		gpio_free(ts->pdata->irq_gpio);
 
-	gtp_power_off(ts);
+	/* already off when removed while suspended with power-off-sleep */
+	if (!test_bit(POWER_OFF_MODE, &ts->flags))
+		gtp_power_off(ts);
 	gtp_power_deinit(ts);
 	gtp_pinctrl_deinit(ts);
 	dev_info(&client->dev, "goodix ts driver removed");

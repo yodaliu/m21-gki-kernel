@@ -1561,6 +1561,12 @@ static void snd_dac_platform_shutdown(struct platform_device *pdev)
 
 static int snd_dac_platform_remove(struct platform_device *pdev)
 {
+	struct snd_dac *dac = platform_get_drvdata(pdev);
+
+	fiio_unregister_client(notifier_headset, &dac->headset_notifier);
+	fiio_unregister_client(notifier_player, &dac->player_notifier);
+	fiio_unregister_client(notifier_output_mode, &dac->output_mode_event_notifier);
+	fiio_unregister_client(notifier_monitor, &dac->monitor_notifier);
 	fiio_device_attribute_unregister(snd_dac_attributes);
 	fiio_device_unregister(&dac_device_driver);
 	return 0;

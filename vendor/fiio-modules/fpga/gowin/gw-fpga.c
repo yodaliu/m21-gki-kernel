@@ -1051,6 +1051,7 @@ static int gw_spi_remove(struct spi_device *spi)
 
 	pr_err("[%s] enter ... \n", __func__);
 
+	fiio_unregister_client(notifier_fpga, &pdata->fiio_control_fpga_config_notifier);
 	regulator_unregister_notifier(pdata->fpga_reg, &pdata->fpga_reg_notifier);
 	fpga_mgr_unregister(mgr);
 	fiio_device_attribute_unregister(fpga_device_attrs);

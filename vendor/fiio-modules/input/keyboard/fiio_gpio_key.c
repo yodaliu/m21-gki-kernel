@@ -161,6 +161,8 @@ static int fiio_gpio_key_remove(struct platform_device *pdev)
 {
 	struct fiio_gpio_key *fiio_gpio_key = platform_get_drvdata(pdev);
 
+	fiio_unregister_client(notifier_gpio_key, &fiio_gpio_key->gpio_key_notifier);
+	cancel_delayed_work_sync(&fiio_gpio_key->report_event_dwork);
 	input_unregister_device(fiio_gpio_key->input);
 	input_free_device(fiio_gpio_key->input);
 	kfree(fiio_gpio_key);

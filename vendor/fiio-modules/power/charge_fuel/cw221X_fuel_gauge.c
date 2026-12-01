@@ -870,6 +870,7 @@ static int cw221X_probe(struct i2c_client *client, const struct i2c_device_id *i
 static int cw221X_remove(struct i2c_client *client)
 {
 	fiio_device_attribute_unregister(g_cw221x_attributes);
+	fiio_device_unregister(&fuel_gauge_driver);
 	return 0;
 }
 

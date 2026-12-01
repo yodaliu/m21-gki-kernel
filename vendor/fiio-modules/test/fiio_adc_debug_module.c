@@ -83,11 +83,15 @@ static ssize_t set_adc_channel_store(struct device *dev,
 	if (!info)
 		return count;
 
-	info->channel = devm_iio_channel_get(dev, info->name);
-	if (IS_ERR(info->channel))
+	/* a channel set before is released first */
+	if (!IS_ERR_OR_NULL(info->channel))
+		iio_channel_release(info->channel);
+	info->channel = iio_channel_get(dev, info->name);
+	if (IS_ERR(info->channel)) {
 		pr_err("%s failed to get %s input channel\n", __func__,
 		       info->name);
-	else
+		info->channel = NULL;
+	} else
 		pr_err("%s: (%s) iio_channel_get success\n", __func__,
 		       info->name);
 	return count;
@@ -105,7 +109,13 @@ static ssize_t release_adc_channel_store(struct device *dev,
 		return count;
 	}
 
+	if (IS_ERR_OR_NULL(info->channel)) {
+		pr_err("%s: (%s) channel not set\n", __func__, info->name);
+		return count;
+	}
+
 	iio_channel_release(info->channel);
+	info->channel = NULL;
 	pr_err("%s: (%s) release channel\n", __func__, info->name);
 	return count;
 }
@@ -119,7 +129,8 @@ static ssize_t read_adc_channel_raw_show(struct device *dev,
 	int val = 0;
 	int value = 0;
 
-	if (data->cur_read_gpio_info) {
+	/* the selected channel may not have been set, or released since */
+	if (data->cur_read_gpio_info && data->cur_read_gpio_info->channel) {
 		ret = iio_read_channel_processed(data->cur_read_gpio_info->channel,
 						 &val);
 		if (ret < 0)
@@ -180,7 +191,8 @@ static int fiio_adc_debug_module_probe(struct platform_device *pdev)
 			continue;
 		}
 
-		channel = devm_iio_channel_get(&pdev->dev, name);
+		/* only checks that the channel exists; it is released at once */
+		channel = iio_channel_get(&pdev->dev, name);
 		if (IS_ERR(channel)) {
 			pr_err("%s channel unavailable, %d\n", name,
 			       (int)PTR_ERR(channel));
@@ -190,6 +202,8 @@ static int fiio_adc_debug_module_probe(struct platform_device *pdev)
 		}
 
 		info = kzalloc(sizeof(*info), GFP_KERNEL);
+		if (!info)
+			break;
 		data->channel_register_cnt++;
 		strcpy(info->name, name);
 
@@ -220,7 +234,18 @@ static int fiio_adc_debug_module_probe(struct platform_device *pdev)
 
 static int fiio_adc_debug_module_remove(struct platform_device *pdev)
 {
+	struct fiio_adc_debug_module *data = platform_get_drvdata(pdev);
+	struct fiio_adc_info *info, *next;
+
 	fiio_device_attribute_unregister(adc_debug_attributes);
+	for (info = data->head; info; info = next) {
+		next = info->next;
+		if (!IS_ERR_OR_NULL(info->channel))
+			iio_channel_release(info->channel);
+		kfree(info);
+	}
+	g_data = NULL;
+	kfree(data);
 	return 0;
 }
 

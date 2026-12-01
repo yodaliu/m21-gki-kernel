@@ -339,6 +339,10 @@ INPUT_DEV_FAILED:
 
 static int sw_hold_remove(struct platform_device *pdev)
 {
+	struct sw_hold *sw_hold = platform_get_drvdata(pdev);
+
+	fiio_unregister_client(notifier_monitor, &sw_hold->fiio_system_status_notifier);
+	fiio_device_attribute_unregister(sw_hold_attrs);
 	return 0;
 }
 

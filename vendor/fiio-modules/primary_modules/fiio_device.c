@@ -9,17 +9,11 @@
 LIST_HEAD(device_list);
 EXPORT_SYMBOL(device_list);
 
-static bool is_initialized;
-static struct mutex lock;
+static DEFINE_MUTEX(lock);
 
 int fiio_device_register(struct fiio_device_driver *drv)
 {
 	struct fiio_device *fdev;
-
-	if (!is_initialized) {
-		mutex_init(&lock);
-		is_initialized = true;
-	}
 
 	fdev = kzalloc(sizeof(*fdev), GFP_KERNEL);
 	if (!fdev)
@@ -38,26 +32,33 @@ void fiio_device_unregister(struct fiio_device_driver *drv)
 {
 	struct fiio_device *fdev;
 
+	mutex_lock(&lock);
 	list_for_each_entry(fdev, &device_list, list) {
 		if (fdev->driver == drv) {
-			__list_del_entry(&fdev->list);
+			list_del(&fdev->list);
 			kfree(fdev);
-			return;
+			break;
 		}
 	}
+	mutex_unlock(&lock);
 }
 EXPORT_SYMBOL(fiio_device_unregister);
 
 struct fiio_device_driver *fiio_device_get_by_name(const char *name)
 {
+	struct fiio_device_driver *drv = NULL;
 	struct fiio_device *fdev;
 
+	mutex_lock(&lock);
 	list_for_each_entry(fdev, &device_list, list) {
-		if (!strcmp(fdev->driver->name, name))
-			return fdev->driver;
+		if (!strcmp(fdev->driver->name, name)) {
+			drv = fdev->driver;
+			break;
+		}
 	}
+	mutex_unlock(&lock);
 
-	return NULL;
+	return drv;
 }
 EXPORT_SYMBOL(fiio_device_get_by_name);
 

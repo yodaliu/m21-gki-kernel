@@ -184,6 +184,7 @@ static int aw35615_remove(struct i2c_client *client)
 {
 	AW_LOG(" Removing aw35615 device!\n");
 
+	fiio_device_unregister(&charger_protocol_driver);
 	aw_GPIO_Cleanup();
 
 	AW_LOG(" AW35615 device removed from driver\n");
