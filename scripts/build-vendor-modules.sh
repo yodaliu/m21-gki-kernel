@@ -48,9 +48,14 @@ apply_vendor_patches() {
   tree=$(cd "$VWORK/$dir" && export GIT_INDEX_FILE=$idx && git read-tree "$base" &&
          git apply --cached "${ps[@]}" && git write-tree)
   rm -f "$idx"
-  if git -C "$VWORK/$dir" diff --quiet "$tree" -- $(sed -n 's|^+++ b/||p' "${ps[@]}" | sort -u); then
-    return 0
-  fi
+  # Compare file contents rather than "git diff": files the series adds are untracked in the checkout, so
+  # git diff reports them missing and an already patched tree would be patched again (and fail).
+  local f same=1
+  for f in $(sed -n 's|^+++ b/||p' "${ps[@]}" | sort -u); do
+    [ "$(git -C "$VWORK/$dir" rev-parse -q --verify "$tree:$f")" = \
+      "$(cd "$VWORK/$dir" && git hash-object -- "$f" 2>/dev/null)" ] || { same=0; break; }
+  done
+  [ $same = 1 ] && return 0
   git -C "$VWORK/$dir" apply "${ps[@]}"
   echo "$dir: applied ${#ps[@]} patches"
 }
