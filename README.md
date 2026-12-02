@@ -70,7 +70,7 @@ git add -A && git commit -m "Rebase onto <tag>"
 **注意事項**
 - **`KMI_GENERATION` 必須維持 8**。原廠模組是針對 android13-5.15 KMI 8 編譯的；如果 generation 變了，`update-upstream.sh` 會直接停止。
 - 更新後要確認 `CONFIG_I2C_GPIO=y` 還在，並用 root 確認沒有任何裝置停在 `waiting_for_supplier=1`。少了 i2c-gpio，USB 會失效，開機也會被重設（原因見指南第 8 節）。
-- 建置時源碼必須是已 commit 的乾淨狀態，所以版本字串是 `5.15.220-m21-android13-8-g<commit>`，不會帶 `-dirty`。
+- 建置時源碼必須是已 commit 的乾淨狀態，所以版本字串是 `5.15.223-m21-android13-8-g<commit>`，不會帶 `-dirty`。
 
 ## 授權
 

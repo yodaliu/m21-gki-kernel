@@ -70,7 +70,7 @@ git add -A && git commit -m "Rebase onto <tag>"
 **Important notes**
 - **`KMI_GENERATION` must remain 8**. The stock modules were built for android13-5.15 KMI 8; `update-upstream.sh` stops immediately if the generation changes.
 - After updating, confirm that `CONFIG_I2C_GPIO=y` is still enabled, and check with root access that no device is stuck at `waiting_for_supplier=1`. Without i2c-gpio, USB fails and the device resets during boot (see Section 8 of the guide for the cause).
-- The source tree must be clean with all changes committed when building, so the version string is `5.15.220-m21-android13-8-g<commit>`, without `-dirty`.
+- The source tree must be clean with all changes committed when building, so the version string is `5.15.223-m21-android13-8-g<commit>`, without `-dirty`.
 
 ## License
 
