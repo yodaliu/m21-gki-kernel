@@ -1,3 +1,4 @@
 vendor/patches/** -text
 vendor/SOURCES text eol=lf
 vendor/symvers/* text eol=lf
+vendor/module-lists/** text eol=lf

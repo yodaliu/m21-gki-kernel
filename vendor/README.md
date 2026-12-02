@@ -25,6 +25,7 @@ English: [README_EN.md](README_EN.md)
 | `results/fiio-modules.txt` | FiiO/Quectel 模組比對結果（每個模組一行） |
 | `results/crc-verify.txt` | 換入重建模組後的 CRC 與載入順序驗證結果 |
 | `BUGS.md` | 原廠 FiiO 模組的已知 bug（大多在卸載時出現；已在 `236abe0` 修正） |
+| `module-lists/` | FW 1.1.0 原廠 vendor_boot、vendor_dlkm、system_dlkm 的 `modules.load` 與 `modules.blocklist`（見最後一節） |
 | `../scripts/fetch-vendor-sources.sh` | 依 `SOURCES` 抓取原始碼（shallow fetch，約 1.5 GB） |
 | `../scripts/build-vendor-modules.sh` | 建置樹內模組（`kernel`）和 techpack（`techpacks`），預設 `all` |
 | `../scripts/compare-vendor-modules.py` | 比對原廠與重建的模組 |
@@ -216,3 +217,25 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
 - **上機實測**：還原的 FiiO 修改是依反編譯結果重寫的。除了 mmrm_test_module，全部重建模組（vendor_boot 259 個、vendor_dlkm 226 個，含 camera、Quectel 模組與 aw95016）已同時寫進 M21 實測，並和同一個 kernel 下的原廠模組 log 比對；修正 [BUGS.md](BUGS.md) 的 bug 後（`236abe0`）也重新寫入，並測過執行中卸載再載入（結果都在 BUGS.md）。DSD 播放與 hynitron 觸控（測試機用的是 goodix）尚未實測（M21 沒有相機，camera.ko 只確認能載入）；4.4mm 平衡輸出與實際 192 kHz 音源在修正後的版本測過。寫進裝置前務必備份原廠分區，風險自負。
+
+## 模組載入清單與封鎖清單
+
+`module-lists/` 收錄 FW 1.1.0 原廠的載入清單與封鎖清單（只有文字清單，不含模組）。vendor_dlkm、system_dlkm 的從 M21 取出，vendor_boot 的從韌體的 vendor_boot ramdisk 取出。
+
+| 檔案 | 內容 | 用途 |
+|---|---|---|
+| `vendor_boot/modules.load` | 87 行，84 個模組 | first-stage init 依序載入，任何一個失敗就中止開機 |
+| `vendor_boot/modules.load.recovery` | 261 行，257 個模組 | 開進 recovery 時改用這份 |
+| `vendor_boot/modules.blocklist` | 60 筆，59 個模組 | 和 vendor_dlkm 的封鎖清單完全相同 |
+| `vendor_dlkm/modules.load` | 260 行，227 個模組 | 第二階段由 `vendor_modprobe.sh` 載入，第一個（`msm_sysstats.ko`）必須成功，其餘平行載入 |
+| `vendor_dlkm/modules.blocklist` | 60 筆，59 個模組 | 載入前先依此過濾 |
+| `vendor_dlkm/system_dlkm.modules.blocklist` | 0 筆 | 只有授權註解 |
+| `system_dlkm/modules.load` | 2 行 | zsmalloc、zram，由 `system_dlkm_modprobe.sh` 載入 |
+
+載入流程見 [../docs/M21-Kernel-Guide.md](../docs/M21-Kernel-Guide.md) 第 2.2 節。
+
+- **封鎖清單**：59 個模組裡，M21 上實際存在的只有 `mmrm_test_module`（vendor_dlkm `modules.load` 第 243 行），所以它雖然在載入清單上，開機時從來不會載入。其餘 58 個（tuner、CAN、vsock、lkdtm、torture 測試等 GKI 通用模組）三個分區都沒有。`dummy_hcd` 列了兩次。
+- **重複的行**：vendor_boot 的 `qcom_cpufreq_hw`、`qrng_dlkm`、`qseecom_dlkm` 各列兩次；vendor_dlkm 有 33 行重複，大多是音訊模組（`q6_dlkm`、`machine_dlkm` 等）。`qrng_dlkm`、`qseecom_dlkm` 同時列在兩個分區的清單。實測開機不受影響，已載入的模組不會再載一次。
+- **不在 vendor_boot 清單的模組**：vendor_boot 的 `tz_log_dlkm.ko` 不在 vendor_boot 的兩份清單裡，實際由 vendor_dlkm 的 `modules.load`（第 196、245 行）載入 vendor_dlkm 的那一份。
+- **重建模組沿用這些清單**：重建模組的檔名和原廠相同，換入時不用改清單；寫入 M21 的 vendor_dlkm 清單和原廠逐 byte 相同。
+- **升級 kernel 時**：`mmrm_test_module` 沒有原始碼，KMI 改變後就無法載入，但它本來就被封鎖，不影響開機。要注意的是 vendor_boot 清單裡的模組不能載入失敗，vendor_dlkm 清單的第一個模組也必須成功。

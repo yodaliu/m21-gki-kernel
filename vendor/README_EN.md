@@ -183,3 +183,25 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
 - **Hardware testing**: the FiiO changes are rewritten from decompilation. Every rebuilt module except mmrm_test_module (259 in vendor_boot, 226 in vendor_dlkm, including camera, the Quectel modules and aw95016) has been written to an M21 together and its logs compared with the stock modules on the same kernel; after the [BUGS_EN.md](BUGS_EN.md) fixes (`236abe0`) it was written again and tested with runtime unloads and reloads (results in BUGS_EN.md). DSD playback and hynitron touch (the test unit uses goodix) are not tested yet (the M21 has no camera, so camera.ko was only checked to load); the 4.4 mm balanced output and real 192 kHz content were tested on the fixed build. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
+
+## Module load lists and blocklists
+
+`module-lists/` holds the stock FW 1.1.0 load lists and blocklists (text lists only, no modules). The vendor_dlkm and system_dlkm ones were copied from an M21; the vendor_boot ones come from the vendor_boot ramdisk in the firmware.
+
+| File | Contents | Purpose |
+|---|---|---|
+| `vendor_boot/modules.load` | 87 lines, 84 modules | loaded in order by first-stage init; any failure stops the boot |
+| `vendor_boot/modules.load.recovery` | 261 lines, 257 modules | used instead when booting into recovery |
+| `vendor_boot/modules.blocklist` | 60 entries, 59 modules | identical to the vendor_dlkm blocklist |
+| `vendor_dlkm/modules.load` | 260 lines, 227 modules | loaded in the second stage by `vendor_modprobe.sh`; the first one (`msm_sysstats.ko`) must succeed, the rest load in parallel |
+| `vendor_dlkm/modules.blocklist` | 60 entries, 59 modules | filters the load list first |
+| `vendor_dlkm/system_dlkm.modules.blocklist` | 0 entries | only the license header |
+| `system_dlkm/modules.load` | 2 lines | zsmalloc and zram, loaded by `system_dlkm_modprobe.sh` |
+
+The load sequence is described in section 2.2 of [../docs/M21-Kernel-Guide_EN.md](../docs/M21-Kernel-Guide_EN.md).
+
+- **Blocklist**: of the 59 modules, only `mmrm_test_module` exists on the M21 (line 243 of the vendor_dlkm `modules.load`), so although it is on the load list it is never loaded at boot. The other 58 (generic GKI modules such as tuners, CAN, vsock, lkdtm and torture tests) are on none of the three partitions. `dummy_hcd` is listed twice.
+- **Duplicate lines**: in vendor_boot, `qcom_cpufreq_hw`, `qrng_dlkm` and `qseecom_dlkm` are listed twice; vendor_dlkm has 33 duplicate lines, mostly audio modules (`q6_dlkm`, `machine_dlkm` and others). `qrng_dlkm` and `qseecom_dlkm` are on both partitions' lists. Booting is not affected: a module that is already loaded is not loaded again.
+- **Not on the vendor_boot lists**: `tz_log_dlkm.ko` in vendor_boot is on neither vendor_boot list; the vendor_dlkm copy is loaded from the vendor_dlkm `modules.load` (lines 196 and 245).
+- **The rebuilt modules use the same lists**: their file names match stock, so the lists need no change when they are swapped in; the vendor_dlkm lists written to the M21 are byte-identical to stock.
+- **When upgrading the kernel**: `mmrm_test_module` has no source and will not load once the KMI changes, but it is blocklisted anyway, so booting is unaffected. What matters is that no module on the vendor_boot list fails, and that the first module on the vendor_dlkm list loads.
