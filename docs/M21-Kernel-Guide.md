@@ -46,12 +46,12 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 項目 | 內容 |
 |---|---|
-| kernel 源碼 | ACK `android13-5.15`，commit `3540cf724bf0fe246a3131fd1f3e9342fa03b03e`（Linux 5.15.220，KMI generation 8） |
+| kernel 源碼 | ACK `android13-5.15-2026-12`，commit `b2db35955f70d03f33f643ba1073cb94ea45f1f4`（Linux 5.15.223，KMI generation 8）。本文最初以 `3540cf72`（5.15.220）建置，第 8 節的除錯紀錄都是那個版本 |
 | 編譯器 | AOSP prebuilt clang r450784e（clang 14.0.7），與原廠相同 |
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`** |
 | 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
-| 最終成品 | `5.15.220-m21-android13-8-g3540cf724bf0-dirty`，完全依本文步驟建置（不含任何除錯補丁）。Image SHA-256 `07d39903…486beb50`，boot.img SHA-256 `8830a1b8…754168d5`。2026-11-23 已先用 `fastboot boot` 驗證，再寫入 `boot_a`，重開機 35 秒進入桌面 |
+| 實測版本 | ① 2026-11-23：`5.15.220-m21-android13-8-g3540cf724bf0-dirty`（只有補丁 ①②），先 `fastboot boot` 驗證再寫入 `boot_a`，重開機 35 秒進入桌面；沒有補丁 ③，播放/暫停要按兩次 ② 2026-12-02：5.15.223 一般版，同樣缺補丁 ③ ③ 2026-12-03：5.15.223 精簡版（見 README）含三個補丁，`5.15.223-m21-android13-8-g59414d894462`，Image SHA-256 `1cec130b…4b43b867`，boot.img SHA-256 `335c5682…9cd8153d`（APatch 修補前），寫入 `boot_a` 後播放/暫停按一次就動作。含三個補丁的 5.15.223 一般版尚未上機 |
 
 ---
 
@@ -93,7 +93,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
    - 其餘模組在背景**平行載入**，個別失敗只會略過。
    - 全部跑完後設定 `vendor.all.modules.ready=1`。`init.qti.kernel.rc` 在 post-fs 階段會 `wait_for_prop` 等這個屬性。
 3. **system_dlkm**：`/vendor/bin/system_dlkm_modprobe.sh` 用 `/system_dlkm/lib/modules/*/` 萬用字元找目錄，載入 zram 和 zsmalloc，所以不受 `uname -r` 改變影響。
-4. **vermagic**：模組帶有 CRC（modversions）時，`same_magic()` 會略過版本字串，只比對 `SMP preempt mod_unload modversions aarch64` 這些旗標。因此 5.15.41 的模組可以直接載入 5.15.220 的 kernel。
+4. **vermagic**：模組帶有 CRC（modversions）時，`same_magic()` 會略過版本字串，只比對 `SMP preempt mod_unload modversions aarch64` 這些旗標。因此 5.15.41 的模組可以直接載入 5.15.220、5.15.223 的 kernel。
 
 ### 2.3 「相容」的範圍：數字怎麼對應
 
@@ -187,7 +187,7 @@ head -3 m21-kernel-config.txt     # 應出現 "Linux/arm64 5.15.41 Kernel Config
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common 3540cf724bf0fe246a3131fd1f3e9342fa03b03e
+git fetch --depth 1 https://android.googlesource.com/kernel/common b2db35955f70d03f33f643ba1073cb94ea45f1f4
 git checkout -q --detach FETCH_HEAD
 ```
 
@@ -210,6 +210,15 @@ OpenSSL 3.5 已不再宣告 ENGINE API，host 工具會編譯失敗。把 pkcs11
 -EXPORT_SYMBOL_NS(kernel_write, ANDROID_GKI_VFS_EXPORT_ONLY);
 +EXPORT_SYMBOL(kernel_write);
 ```
+
+**補丁 3：`drivers/input/keyboard/gpio_keys.c`（FiiO 的按鍵修改）**
+依原廠 kernel 反組譯還原，約 140 行，內容見第 2.3 節第 4 點。程式碼太長不在此列出，請直接套用 repo 的補丁檔：
+
+```bash
+git -C ~/kernel-common am /path/to/m21-gki-kernel/patches/0003-Input-gpio-keys-restore-FiiO-M21-key-handling.patch
+```
+
+少了這個補丁，播放/暫停、上一首、下一首的狀態會反轉，播放/暫停要按兩次才會動作。
 
 **config**
 
@@ -342,7 +351,7 @@ fastboot boot m21-boot.img               # 只載入 RAM，重開機就回到原
 先把 `$expect` 設成這次建置的完整版本字串：也就是 WSL 執行 `make -s kernelrelease` 的輸出，或 `scripts/pack.sh` 印出的 `release:`。
 
 ```powershell
-$expect = '5.15.220-m21-android13-8-g3540cf724bf0-dirty'   # 換成你這次建置的版本字串
+$expect = '5.15.223-m21-android13-8-g59414d894462'   # 換成你這次建置的版本字串
 $deadline = (Get-Date).AddSeconds(180); $result = 'TIMEOUT'
 while ((Get-Date) -lt $deadline) {
   if ((fastboot devices) -match 'fastboot') { $result = 'BACK_IN_FASTBOOT'; break }
@@ -514,7 +523,7 @@ fastboot reboot
 
 ### 9.3 kernel 相關
 
-- **GKI 生命週期**：資料來源未獨立驗證。android13-5.15 的 GKI release 持續到 2026 年，5.15 LTS 本體的 EOL 是 2026-12-31。本機只能確認 `android13-5.15` 分支在 2026-11-13 仍有提交，版本 5.15.220。
+- **GKI 生命週期**：資料來源未獨立驗證。android13-5.15 的 GKI release 持續到 2026 年，5.15 LTS 本體的 EOL 是 2026-12-31。本機確認到的最新月更是 `android13-5.15-2026-12` 分支（5.15.223），以分支而不是 tag 發布。
 - **FiiO 沒有公開 M21 的 kernel 原始碼**。但原廠模組的授權都標示為 GPL v2 或 GPL（`modinfo` 可查證），依 GPL 可以向 FiiO 索取原始碼。
 
 ### 9.4 社群資源

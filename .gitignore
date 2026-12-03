@@ -1,4 +1,5 @@
 dist/
+dist-slim/
 *.img
 Image
 *.log

@@ -46,12 +46,12 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 | Item | Details |
 |---|---|
-| Kernel source | ACK `android13-5.15`, commit `3540cf724bf0fe246a3131fd1f3e9342fa03b03e` (Linux 5.15.220, KMI generation 8) |
+| Kernel source | ACK `android13-5.15-2026-12`, commit `b2db35955f70d03f33f643ba1073cb94ea45f1f4` (Linux 5.15.223, KMI generation 8). This document was first built on `3540cf72` (5.15.220); the debugging record in Section 8 is from that version |
 | Compiler | AOSP prebuilt clang r450784e (clang 14.0.7), the same as stock |
 | Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled** |
 | Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling |
 | Key finding | The stock kernel has the `i2c-gpio` driver built in, but the stock `/proc/config.gz` shows `# CONFIG_I2C_GPIO is not set`. Without this driver, both USB/charging failures and resets during boot occur; see Section 8 |
-| Final artifacts | `5.15.220-m21-android13-8-g3540cf724bf0-dirty`, built entirely according to this document (without any debugging patches). Image SHA-256 `07d39903…486beb50`, boot.img SHA-256 `8830a1b8…754168d5`. On 2026-11-23, it was first verified using `fastboot boot`, then flashed to `boot_a`; the home screen appeared 35 seconds after reboot |
+| Tested builds | ① 2026-11-23: `5.15.220-m21-android13-8-g3540cf724bf0-dirty` (patches ① and ② only), verified with `fastboot boot`, then flashed to `boot_a`; the home screen appeared 35 seconds after reboot. Without patch ③, play/pause needed two presses ② 2026-12-02: the regular 5.15.223 build, also without patch ③ ③ 2026-12-03: the 5.15.223 slim build (see the README) with all three patches, `5.15.223-m21-android13-8-g59414d894462`, Image SHA-256 `1cec130b…4b43b867`, boot.img SHA-256 `335c5682…9cd8153d` (before APatch); flashed to `boot_a`, play/pause works with one press. The regular 5.15.223 build with all three patches has not been tested on the device yet |
 
 ---
 
@@ -93,7 +93,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
    - The remaining modules are **loaded in parallel** in the background; individual failures are simply skipped.
    - Once all attempts finish, it sets `vendor.all.modules.ready=1`. During post-fs, `init.qti.kernel.rc` uses `wait_for_prop` to wait for this property.
 3. **system_dlkm**: `/vendor/bin/system_dlkm_modprobe.sh` uses the wildcard `/system_dlkm/lib/modules/*/` to find the directory and load zram and zsmalloc, so changes to `uname -r` do not affect it.
-4. **vermagic**: When modules carry CRCs (modversions), `same_magic()` skips the version string and compares only the flags `SMP preempt mod_unload modversions aarch64`. This allows modules for 5.15.41 to load directly into a 5.15.220 kernel.
+4. **vermagic**: When modules carry CRCs (modversions), `same_magic()` skips the version string and compares only the flags `SMP preempt mod_unload modversions aarch64`. This allows modules for 5.15.41 to load directly into a 5.15.220 or 5.15.223 kernel.
 
 ### 2.3 The Scope of “Compatible”: What the Numbers Mean
 
@@ -187,7 +187,7 @@ Two other ways to obtain it produce exactly the same result:
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common 3540cf724bf0fe246a3131fd1f3e9342fa03b03e
+git fetch --depth 1 https://android.googlesource.com/kernel/common b2db35955f70d03f33f643ba1073cb94ea45f1f4
 git checkout -q --detach FETCH_HEAD
 ```
 
@@ -210,6 +210,15 @@ OpenSSL 3.5 no longer declares the ENGINE API, causing the host tool to fail to 
 -EXPORT_SYMBOL_NS(kernel_write, ANDROID_GKI_VFS_EXPORT_ONLY);
 +EXPORT_SYMBOL(kernel_write);
 ```
+
+**Patch 3: `drivers/input/keyboard/gpio_keys.c` (FiiO key handling)**
+Rebuilt from the stock kernel's disassembly, about 140 lines; what it does is described in item 4 of Section 2.3. The code is too long to list here, so apply the repo's patch file:
+
+```bash
+git -C ~/kernel-common am /path/to/m21-gki-kernel/patches/0003-Input-gpio-keys-restore-FiiO-M21-key-handling.patch
+```
+
+Without it, the play/pause, previous and next keys report inverted state, and play/pause needs two presses.
 
 **Config**
 
@@ -342,7 +351,7 @@ fastboot boot m21-boot.img               # Loads into RAM only; rebooting return
 First set `$expect` to this build's full version string: the output of `make -s kernelrelease` in WSL, or the `release:` printed by `scripts/pack.sh`.
 
 ```powershell
-$expect = '5.15.220-m21-android13-8-g3540cf724bf0-dirty'   # Replace with this build's version string
+$expect = '5.15.223-m21-android13-8-g59414d894462'   # Replace with this build's version string
 $deadline = (Get-Date).AddSeconds(180); $result = 'TIMEOUT'
 while ((Get-Date) -lt $deadline) {
   if ((fastboot devices) -match 'fastboot') { $result = 'BACK_IN_FASTBOOT'; break }
@@ -514,7 +523,7 @@ The following is compiled from community sources, and **not all of it has been t
 
 ### 9.3 Kernel-Related Notes
 
-- **GKI lifecycle**: The source information has not been independently verified. GKI releases for android13-5.15 continue through 2026, and EOL for 5.15 LTS itself is 2026-12-31. What could be confirmed here is only that the `android13-5.15` branch still had a commit on 2026-11-13, at version 5.15.220.
+- **GKI lifecycle**: The source information has not been independently verified. GKI releases for android13-5.15 continue through 2026, and EOL for 5.15 LTS itself is 2026-12-31. The latest monthly update confirmed here is the `android13-5.15-2026-12` branch (5.15.223), released as a branch rather than a tag.
 - **FiiO has not published the M21 kernel source**. However, the stock modules are all labeled GPL v2 or GPL (`modinfo` can verify this); under the GPL, you can request source code from FiiO.
 
 ### 9.4 Community Resources

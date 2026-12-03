@@ -11,7 +11,9 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13)
 | `UPSTREAM` | 上游的 URL、分支、commit、版本、KMI generation，以及 `LOCALVERSION` |
 | `patches/` | 套用在上游 commit 上的補丁（`git format-patch` 格式） |
 | `config/m21.config` | 完整的 kernel config：原廠 config，加上 `CONFIG_I2C_GPIO=y`，並關閉 `MODULE_SIG` 與 `TRIM_UNUSED_KSYMS` |
+| `config/m21-slim.fragment` | 選用的精簡版設定，套在 `m21.config` 上（見「精簡版」） |
 | `kmi/vmlinux.symvers` | KMI 參考檔：每次建置都和它比對，CRC 與命名空間都不能改變 |
+| `kmi/vmlinux-slim.symvers` | 精簡版的 KMI 參考檔 |
 | `scripts/build.sh` | 檢查環境、套用補丁、建置 `Image`，並做 KMI 比對 |
 | `scripts/pack.sh` | 依原廠參數打包成 boot.img（header v4，附 AVB footer） |
 | `scripts/prepare-stock-modules.sh` | 從原廠韌體取出 vendor_boot、vendor_dlkm、system_dlkm 的模組 |
@@ -55,22 +57,48 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 
 ## 跟進上游
 
-建議跟每月的 release tag，例如 `android13-5.15-2027-01_r1`：
+建議跟每月的 release 分支，例如 `android13-5.15-2027-01`（2026-12 的更新是以分支 `android13-5.15-2026-12` 發布，沒有對應的 tag）：
 
 ```bash
-scripts/update-upstream.sh android13-5.15-2027-01_r1
+scripts/update-upstream.sh android13-5.15-2027-01
 #   exit 0：完成；exit 2：config 有變動，請檢查 config/m21.config.new；exit 1：補丁衝突或 KMI generation 改變
 scripts/build.sh                     # KMI 比對必須通過（crc_diff=0、ns_diff=0、removed=0）
 sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/out-m21/vmlinux.symvers
 scripts/pack.sh && fastboot boot dist/M21-boot-*.img      # 實機確認開機、USB、音訊、Wi-Fi、藍牙
 cp ~/out-m21/vmlinux.symvers kmi/vmlinux.symvers          # 只有確認相容時才更新參考檔
-git add -A && git commit -m "Rebase onto <tag>"
+git add -A && git commit -m "Rebase onto <branch>"
 ```
+
+有用精簡版的話，還要：
+
+```bash
+VARIANT=slim scripts/build.sh        # 停在 "olddefconfig overrode slim options" 時，檢查並更新 config/m21-slim.fragment
+cp ~/out-m21-slim/vmlinux.symvers kmi/vmlinux-slim.symvers   # crc_diff 不為 0 時，所有重建模組都要重編
+```
+
+vendor-modules 分支那邊，依 fragment 的變動重新產生 `vendor/bengal-m21-slim.config`（指令在檔頭），用 `SLIM=1` 重建全部模組。gpiolib-quectel 的導出 CRC 若改變，`vendor/symvers/quectel-slim.symvers` 也要更新。
 
 **注意事項**
 - **`KMI_GENERATION` 必須維持 8**。原廠模組是針對 android13-5.15 KMI 8 編譯的；如果 generation 變了，`update-upstream.sh` 會直接停止。
 - 更新後要確認 `CONFIG_I2C_GPIO=y` 還在，並用 root 確認沒有任何裝置停在 `waiting_for_supplier=1`。少了 i2c-gpio，USB 會失效，開機也會被重設（原因見指南第 8 節）。
 - 建置時源碼必須是已 commit 的乾淨狀態，所以版本字串是 `5.15.223-m21-android13-8-g<commit>`，不會帶 `-dirty`。
+
+## 精簡版（slim）
+
+`VARIANT=slim scripts/build.sh` 會在 `m21.config` 上再套用 `config/m21-slim.fragment`：
+
+- 關閉 M21 用不到的功能：HiSilicon／Allwinner 平台、KVM 與 virtio／vhost／vsock、TIPC、IEEE 802.15.4／6LoWPAN、CAN、WireGuard、NFC、`IKHEADERS`、`DEBUG_INFO_BTF`。`Image` 從 46.4 MB 降到 36.4 MB。
+- 開機即啟用 Multi-Gen LRU（`CONFIG_LRU_GEN_ENABLED=y`）。
+- 刻意保留：KASAN、KPROBES、KFENCE（模組會匯入它們的符號），以及 Android 13 FCM 要求的 L2TP、PPPOL2TP、PPTP。
+
+**原廠模組無法載入精簡版。** 關閉 `DEBUG_INFO_BTF` 會改變 `struct module`，約 9,800 個 KMI 符號的 CRC 隨之改變。vendor_boot、vendor_dlkm、system_dlkm 的模組必須用同樣的選項全部重建（`vendor-modules` 分支，`SLIM=1 scripts/build-vendor-modules.sh`），並寫入對應的 vbmeta。只寫入 boot.img 會開不了機。
+
+```bash
+VARIANT=slim scripts/build.sh        # 輸出到 ~/out-m21-slim 與 dist-slim/，KMI 和 kmi/vmlinux-slim.symvers 比對
+scripts/pack.sh ~/out-m21-slim/arch/arm64/boot/Image dist-slim/M21-boot-slim.img
+```
+
+2026-12-03 在 M21 實測（5.15.223，含重建的全部模組）：310 個模組載入、無 BUG／Oops，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常，`MemTotal` 多出約 9.4 MB。
 
 ## 授權
 
