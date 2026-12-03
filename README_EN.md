@@ -11,7 +11,9 @@ The kernel can directly replace the stock boot partition. For complete build ins
 | `UPSTREAM` | Upstream URL, branch, commit, version, KMI generation, and `LOCALVERSION` |
 | `patches/` | Patches applied to the upstream commit (`git format-patch` format) |
 | `config/m21.config` | Complete kernel config: the stock config with `CONFIG_I2C_GPIO=y` added and `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled |
+| `config/m21-slim.fragment` | Optional slim settings applied on top of `m21.config` (see "Slim variant") |
 | `kmi/vmlinux.symvers` | KMI reference: every build is compared against it; neither CRCs nor namespaces may change |
+| `kmi/vmlinux-slim.symvers` | KMI reference for the slim variant |
 | `scripts/build.sh` | Checks the environment, applies patches, builds `Image`, and runs the KMI comparison |
 | `scripts/pack.sh` | Packages boot.img using the stock parameters (header v4 with an AVB footer) |
 | `scripts/prepare-stock-modules.sh` | Extracts modules from vendor_boot, vendor_dlkm, and system_dlkm in the stock firmware |
@@ -56,22 +58,48 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 
 ## Tracking Upstream
 
-Following the monthly release tags is recommended, for example `android13-5.15-2027-01_r1`:
+Following the monthly release branches is recommended, for example `android13-5.15-2027-01` (the 2026-12 update was published as the branch `android13-5.15-2026-12`, with no matching tag):
 
 ```bash
-scripts/update-upstream.sh android13-5.15-2027-01_r1
+scripts/update-upstream.sh android13-5.15-2027-01
 #   exit 0: done; exit 2: config changed, review config/m21.config.new; exit 1: patch conflict or KMI generation changed
 scripts/build.sh                     # The KMI comparison must pass (crc_diff=0, ns_diff=0, removed=0)
 sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/out-m21/vmlinux.symvers
 scripts/pack.sh && fastboot boot dist/M21-boot-*.img      # Check boot, USB, audio, Wi-Fi, and Bluetooth on the device
 cp ~/out-m21/vmlinux.symvers kmi/vmlinux.symvers          # Update the reference only after confirming compatibility
-git add -A && git commit -m "Rebase onto <tag>"
+git add -A && git commit -m "Rebase onto <branch>"
 ```
+
+If you use the slim variant, also:
+
+```bash
+VARIANT=slim scripts/build.sh        # if it stops with "olddefconfig overrode slim options", review and update config/m21-slim.fragment
+cp ~/out-m21-slim/vmlinux.symvers kmi/vmlinux-slim.symvers   # if crc_diff is not 0, every rebuilt module must be rebuilt again
+```
+
+On the vendor-modules branch, regenerate `vendor/bengal-m21-slim.config` for any fragment change (the command is in its header) and rebuild every module with `SLIM=1`. If the gpiolib-quectel export CRCs change, update `vendor/symvers/quectel-slim.symvers` too.
 
 **Important notes**
 - **`KMI_GENERATION` must remain 8**. The stock modules were built for android13-5.15 KMI 8; `update-upstream.sh` stops immediately if the generation changes.
 - After updating, confirm that `CONFIG_I2C_GPIO=y` is still enabled, and check with root access that no device is stuck at `waiting_for_supplier=1`. Without i2c-gpio, USB fails and the device resets during boot (see Section 8 of the guide for the cause).
-- The source tree must be clean with all changes committed when building, so the version string is `5.15.220-m21-android13-8-g<commit>`, without `-dirty`.
+- The source tree must be clean with all changes committed when building, so the version string is `5.15.223-m21-android13-8-g<commit>`, without `-dirty`.
+
+## Slim variant
+
+`VARIANT=slim scripts/build.sh` applies `config/m21-slim.fragment` on top of `m21.config`:
+
+- Turns off features the M21 does not use: HiSilicon/Allwinner platforms, KVM and virtio/vhost/vsock, TIPC, IEEE 802.15.4/6LoWPAN, CAN, WireGuard, NFC, `IKHEADERS`, `DEBUG_INFO_BTF`. `Image` shrinks from 46.4 MB to 36.4 MB.
+- Enables Multi-Gen LRU at boot (`CONFIG_LRU_GEN_ENABLED=y`).
+- Kept on on purpose: KASAN, KPROBES, KFENCE (modules import their symbols), and L2TP, PPPOL2TP, PPTP, which the Android 13 FCM requires.
+
+**Stock modules do not load on the slim variant.** Turning off `DEBUG_INFO_BTF` changes `struct module`, and with it the CRCs of about 9,800 KMI symbols. All vendor_boot, vendor_dlkm and system_dlkm modules must be rebuilt with the same options (`vendor-modules` branch, `SLIM=1 scripts/build-vendor-modules.sh`) and flashed with a matching vbmeta. Flashing only boot.img will not boot.
+
+```bash
+VARIANT=slim scripts/build.sh        # outputs to ~/out-m21-slim and dist-slim/, KMI checked against kmi/vmlinux-slim.symvers
+scripts/pack.sh ~/out-m21-slim/arch/arm64/boot/Image dist-slim/M21-boot-slim.img
+```
+
+Tested on the M21 on 2026-12-03 (5.15.223 with all modules rebuilt): 310 modules loaded, no BUG/Oops; Wi-Fi, Bluetooth, USB, audio, touch and the media keys work, and `MemTotal` grows by about 9.4 MB.
 
 ## License
 

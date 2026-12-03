@@ -1,21 +1,25 @@
 #!/bin/bash
 # Build the FiiO M21 kernel Image: ACK (UPSTREAM_COMMIT) + patches/ + config/m21.config
+# (VARIANT=slim: plus config/m21-slim.fragment; stock vendor modules no longer load, see the fragment)
 #
 # Usage:  scripts/build.sh [--check]
 #   --check  only verify toolchain, source tree and patches; do not build
 # Environment (optional):
+#   VARIANT  empty (stock-compatible KMI) or slim
 #   SRC    ACK git clone (shallow is fine)      default: $HOME/kernel-common
-#   OUT    build output directory               default: $HOME/out-m21
+#   OUT    build output directory               default: $HOME/out-m21 (slim: $HOME/out-m21-slim)
 #   CLANG  AOSP prebuilt clang r450784e         default: $HOME/toolchains/clang-r450784e
-#   DIST   copies of Image/vmlinux.symvers/log  default: <repo>/dist
+#   DIST   copies of Image/vmlinux.symvers/log  default: <repo>/dist (slim: <repo>/dist-slim)
 #   JOBS   parallel jobs                         default: nproc
-#   SYMVERS_REF  reference symvers for the KMI check  default: <repo>/kmi/vmlinux.symvers
+#   SYMVERS_REF  reference symvers for the KMI check  default: <repo>/kmi/vmlinux.symvers (slim: vmlinux-slim.symvers)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/UPSTREAM"
-SRC=${SRC:-$HOME/kernel-common}; OUT=${OUT:-$HOME/out-m21}
-CLANG=${CLANG:-$HOME/toolchains/clang-r450784e}; DIST=${DIST:-$ROOT/dist}; JOBS=${JOBS:-$(nproc)}
-SYMVERS_REF=${SYMVERS_REF:-$ROOT/kmi/vmlinux.symvers}
+VARIANT=${VARIANT:-}; case $VARIANT in ""|slim) ;; *) echo "ERROR: VARIANT must be empty or slim" >&2; exit 1;; esac
+SFX=${VARIANT:+-$VARIANT}
+SRC=${SRC:-$HOME/kernel-common}; OUT=${OUT:-$HOME/out-m21$SFX}
+CLANG=${CLANG:-$HOME/toolchains/clang-r450784e}; DIST=${DIST:-$ROOT/dist$SFX}; JOBS=${JOBS:-$(nproc)}
+SYMVERS_REF=${SYMVERS_REF:-$ROOT/kmi/vmlinux$SFX.symvers}
 export PATH=$CLANG/bin:$PATH
 export GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-$(git config user.name || echo m21-build)}
 export GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-$(git config user.email || echo m21-build@localhost)}
@@ -39,9 +43,21 @@ if [ "${1:-}" = --check ]; then [ $pending = 0 ] || die "patches not applied (ru
 m() { make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 BRANCH="$UPSTREAM_BRANCH" KMI_GENERATION="$KMI_GENERATION" "$@"; }
 mkdir -p "$OUT" "$DIST"
 cp "$ROOT/config/m21.config" "$OUT/.config"
+FRAG=$ROOT/config/m21-slim.fragment
+if [ "$VARIANT" = slim ]; then   # fragment lines: "# CONFIG_X is not set" or "CONFIG_X=y"
+  sed -n 's/^# CONFIG_\([A-Za-z0-9_]*\) is not set$/-d \1/p; s/^CONFIG_\([A-Za-z0-9_]*\)=y$/-e \1/p' "$FRAG" \
+    | xargs "$SRC/scripts/config" --file "$OUT/.config"
+fi
 m olddefconfig >/dev/null
-diff -q <(grep '^CONFIG_' "$ROOT/config/m21.config") <(grep '^CONFIG_' "$OUT/.config") >/dev/null \
-  || die "olddefconfig changed the config; review with scripts/update-upstream.sh or update config/m21.config"
+if [ "$VARIANT" = slim ]; then   # every fragment option must survive olddefconfig (off = no CONFIG_X= line)
+  bad=$(sed -n 's/^# \(CONFIG_[A-Za-z0-9_]*\) is not set$/\1/p' "$FRAG" | while read -r c; do
+          grep -q "^$c=" "$OUT/.config" && echo "$c"; done
+        grep '^CONFIG_' "$FRAG" | while read -r l; do grep -qxF "$l" "$OUT/.config" || echo "$l"; done)
+  [ -z "$bad" ] || die "olddefconfig overrode slim options: $(echo $bad)"
+else
+  diff -q <(grep '^CONFIG_' "$ROOT/config/m21.config") <(grep '^CONFIG_' "$OUT/.config") >/dev/null \
+    || die "olddefconfig changed the config; review with scripts/update-upstream.sh or update config/m21.config"
+fi
 SECONDS=0
 m -j"$JOBS" Image > "$DIST/build.log" 2>&1 || { tail -20 "$DIST/build.log"; die "build failed (see $DIST/build.log)"; }
 echo "build OK in ${SECONDS}s"

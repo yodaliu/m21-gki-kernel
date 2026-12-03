@@ -1,0 +1,30 @@
+# Slim variant: applied on top of m21.config by "VARIANT=slim scripts/build.sh".
+# It changes the CRC of about 9,800 KMI symbols (DEBUG_INFO_BTF_MODULES changes struct module), so stock
+# vendor modules no longer load: every module must be rebuilt with the same options (vendor-modules branch,
+# SLIM=1 scripts/build-vendor-modules.sh). Kept on on purpose: KASAN, KPROBES, KFENCE (modules import their
+# symbols), L2TP, PPPOL2TP, PPTP (Android 13 FCM requirements). PARAVIRT, VIRTIO and UPROBES are not listed:
+# other options select them.
+#
+# SoC platforms the M21 does not use
+# CONFIG_ARCH_HISI is not set
+# CONFIG_ARCH_SUNXI is not set
+# Virtualization
+# CONFIG_KVM is not set
+# CONFIG_VIRTIO_MENU is not set
+# CONFIG_VIRTIO_FS is not set
+# CONFIG_VHOST is not set
+# CONFIG_VSOCKETS is not set
+# CONFIG_VIRTIO_VSOCKETS_COMMON is not set
+# Network protocols without hardware or users on the M21
+# CONFIG_TIPC is not set
+# CONFIG_IEEE802154 is not set
+# CONFIG_6LOWPAN is not set
+# CONFIG_MAC802154 is not set
+# CONFIG_CAN is not set
+# CONFIG_WIREGUARD is not set
+# CONFIG_NFC is not set
+# Debug data
+# CONFIG_IKHEADERS is not set
+# CONFIG_DEBUG_INFO_BTF is not set
+# Multi-Gen LRU on at boot (the stock config builds it but leaves it off)
+CONFIG_LRU_GEN_ENABLED=y

@@ -227,6 +227,3 @@ index 525c311dd..c050115f7 100644
  
  	platform_set_drvdata(pdev, ddata);
  	input_set_drvdata(input, ddata);
--- 
-2.52.0
-
