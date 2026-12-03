@@ -216,7 +216,7 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
   | quectel_cci_driver | 2/9 | `quectel_cci_load_result`，以及用 `typedef int (*subdev_probe)(void *)` 的 `quectel_cci_register_subdev`。另外 7 個含 camera 型別，原廠 Quectel 標頭應該自帶一份，內容無法從 binary 還原 |
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
-- **上機實測**：還原的 FiiO 修改是依反編譯結果重寫的。除了 mmrm_test_module，全部重建模組（vendor_boot 259 個、vendor_dlkm 226 個，含 camera、Quectel 模組與 aw95016）已同時寫進 M21 實測，並和同一個 kernel 下的原廠模組 log 比對；修正 [BUGS.md](BUGS.md) 的 bug 後（`236abe0`）也重新寫入，並測過執行中卸載再載入（結果都在 BUGS.md）。DSD 播放與 hynitron 觸控（測試機用的是 goodix）尚未實測（M21 沒有相機，camera.ko 只確認能載入）；4.4mm 平衡輸出與實際 192 kHz 音源在修正後的版本測過。寫進裝置前務必備份原廠分區，風險自負。
+- **上機實測**：還原的 FiiO 修改是依反編譯結果重寫的。除了 mmrm_test_module，全部重建模組（vendor_boot 259 個、vendor_dlkm 226 個，含 camera、Quectel 模組與 aw95016）已同時寫進 M21 實測，修正 bug 後（`236abe0`）也重新測過；測試方法與逐項結果見 [BUGS.md](BUGS.md)。尚未實測：DSD 播放、hynitron 觸控（測試機用的是 goodix）。M21 沒有相機，camera.ko 只確認能載入。寫進裝置前務必備份原廠分區，風險自負。
 
 ## 模組載入清單與封鎖清單
 
@@ -239,3 +239,25 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 - **不在 vendor_boot 清單的模組**：vendor_boot 的 `tz_log_dlkm.ko` 不在 vendor_boot 的兩份清單裡，實際由 vendor_dlkm 的 `modules.load`（第 196、245 行）載入 vendor_dlkm 的那一份。
 - **重建模組沿用這些清單**：重建模組的檔名和原廠相同，換入時不用改清單；寫入 M21 的 vendor_dlkm 清單和原廠逐 byte 相同。
 - **升級 kernel 時**：`mmrm_test_module` 沒有原始碼，KMI 改變後就無法載入，但它本來就被封鎖，不影響開機。要注意的是 vendor_boot 清單裡的模組不能載入失敗，vendor_dlkm 清單的第一個模組也必須成功。
+
+## 精簡版 kernel 的模組
+
+main 的精簡版（`VARIANT=slim scripts/build.sh`，見 main 的 README）會改變約 9,800 個 KMI 符號的 CRC，原廠模組都無法載入，必須全部換成重建版：
+
+```bash
+SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-slim
+```
+
+- `SLIM=1` 會在 `bengal-m21.config` 之後再合併 `vendor/bengal-m21-slim.config`。這個檔案是產生出來的：main 一般版與精簡版 `.config` 的差異（93 個關閉的選項），加上 `CONFIG_LRU_GEN_ENABLED=y`。fragment 改了就要重新產生，指令寫在檔頭。
+- camera.ko 改用 `vendor/symvers/quectel-slim.symvers`：gpiolib-quectel 的兩個導出 CRC 隨 KMI 改變。
+- system_dlkm 的 `zram.ko`、`zsmalloc.ko` 是 GKI 模組，要從 main 的精簡版建置取得（`make … O=~/out-m21-slim modules`）。
+- `mmrm_test_module` 沒有原始碼，無法重建；它本來就被封鎖，不影響開機。
+- 換入後用 `verify-all-modules.py` 對精簡版的 `vmlinux.symvers` 驗證。
+- `scripts/mkimg-slim.sh` 打包五個映像到 `~/m21-vendor/images-slim`：
+  - vendor_dlkm、system_dlkm、vendor_boot：原廠內容，模組換成重建版並 strip debug info。
+  - vbmeta：原廠 vbmeta，換掉上面三個分區的描述子。簽章因此失效，只有已解鎖的 bootloader 會接受。
+  - boot：由精簡版 Image 打包。
+
+  大小、salt、UUID、SELinux 標籤和 mkbootimg 參數都在執行時從原廠映像讀取，repo 裡不放韌體內容。這個腳本不會寫入裝置；五個映像要在 fastbootd（`adb reboot fastboot`）一起寫入。
+
+2026-12-03 在 M21 實測：除了 `mmrm_test_module`，CRC 驗證 0 錯誤；310 個模組載入，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常。

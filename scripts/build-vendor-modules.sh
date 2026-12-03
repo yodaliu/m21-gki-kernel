@@ -6,11 +6,16 @@
 # Sources come from scripts/fetch-vendor-sources.sh.  Output: $VOUT/kernel (in-tree) and $VDIST (all .ko).
 # The rebuilt modules are for reference and comparison (scripts/compare-vendor-modules.py); the M21 kernel
 # itself does not need them.  Usage: build-vendor-modules.sh [kernel|techpacks|all]   (default all)
+# SLIM=1: for main's slim kernel (VARIANT=slim scripts/build.sh), whose KMI CRCs differ from stock: also merges
+# vendor/bengal-m21-slim.config and uses vendor/symvers/quectel-slim.symvers; output in $VWORK/{out,dist}-slim.
+# The modules then replace every stock module, so they are needed, not just for comparison.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
+SLIM=${SLIM:-}
+SFX=${SLIM:+-slim}
 VWORK=${VWORK:-$HOME/m21-vendor}
-VOUT=${VOUT:-$VWORK/out}
-VDIST=${VDIST:-$VWORK/dist}
+VOUT=${VOUT:-$VWORK/out$SFX}
+VDIST=${VDIST:-$VWORK/dist$SFX}
 CLANG=${CLANG:-$HOME/toolchains/clang-r450784e}
 JOBS=${JOBS:-$(nproc)}
 SRC=$VWORK/kernel_platform/msm-kernel
@@ -70,7 +75,8 @@ build_kernel() {
   fi
   "${K[@]}" gki_defconfig > "$LOG/kernel-config.log"
   (cd "$SRC" && scripts/kconfig/merge_config.sh -m -O "$VOUT/kernel" "$VOUT/kernel/.config" \
-      arch/arm64/configs/vendor/bengal_GKI.config "$HERE/vendor/bengal-m21.config" >> "$LOG/kernel-config.log")
+      arch/arm64/configs/vendor/bengal_GKI.config "$HERE/vendor/bengal-m21.config" \
+      ${SLIM:+"$HERE/vendor/bengal-m21-slim.config"} >> "$LOG/kernel-config.log")
   "${K[@]}" olddefconfig >> "$LOG/kernel-config.log"
   echo "kernel: building in-tree modules (log: $LOG/kernel.log)"
   "${K[@]}" modules > "$LOG/kernel.log" 2>&1 || { tail -20 "$LOG/kernel.log"; exit 1; }
@@ -143,9 +149,9 @@ build_techpacks() {
   tp video "$V/video-driver" VIDEO_ROOT="$V/video-driver" MODNAME=msm_video BOARD_PLATFORM=bengal \
      KBUILD_EXTRA_SYMBOLS="$(sym mmrm-driver)"
   # camera.ko imports from gpiolib-quectel and quectel_cci_driver, built in the fiio-modules pass below;
-  # vendor/symvers/quectel.symvers holds their export CRCs
+  # vendor/symvers/quectel.symvers holds their export CRCs (quectel-slim.symvers for SLIM=1: the CRCs follow the KMI)
   tp camera "$V/camera-kernel" CAMERA_KERNEL_ROOT="$V/camera-kernel" KERNEL_ROOT="$SRC" MODNAME=camera BOARD_PLATFORM=bengal \
-     KBUILD_EXTRA_SYMBOLS="$HERE/vendor/symvers/quectel.symvers"
+     KBUILD_EXTRA_SYMBOLS="$HERE/vendor/symvers/quectel$SFX.symvers"
   tp dataipa "$V/dataipa" KBUILD_EXTRA_SYMBOLS="$(sym securemsm-kernel)"
   tp rmnet-core "$V/datarmnet/core" KBUILD_EXTRA_SYMBOLS="$(sym dataipa)"
   tp rmnet-wlan "$V/datarmnet-ext/wlan" RMNET_CORE_PATH="$V/datarmnet/core" RMNET_CORE_INC_DIR="$V/datarmnet/core" \

@@ -149,7 +149,7 @@ vendor_boot 換入 255 個、vendor_dlkm 換入 225 個重建模組，只保留�
 vendor_boot 259 個、vendor_dlkm 226 個全部換成重建模組，只保留原廠的 mmrm_test_module（原始碼沒有公開），含 camera、Quectel 模組與 aw95016。先寫回原廠的 vendor_boot、vendor_dlkm、vbmeta，在同一個 5.15.220-m21 kernel 下收集原廠模組的開機 log 當基準，再寫入重建版比對：
 
 - 開機正常，310 個模組全部載入，清單與原廠相同；開機 WARNING 5 個，位置與原廠相同；沒有 BUG/Oops、Unknown symbol 或版本不符。其餘差異只是 probe 順序與時序（deferred probe 重試次數、input 裝置編號）。
-- 實測正常：觸控、音量與播放鍵、HOLD、3.5mm 播放、藍牙播放、USB 拔插與充電、桌面模式開關。4.4mm 平衡輸出（修正後才測，見「修正後的上機實測」）、DSD 播放未測（M21 沒有相機，camera.ko 只確認能載入）；hynitron 觸控也沒測到（測試機是 goodix，hynitron probe 時判定 `not this touchscreen`）。
+- 實測正常：觸控、音量與播放鍵、HOLD、3.5mm 播放、藍牙播放、USB 拔插與充電、桌面模式開關。這一輪沒測 4.4mm 平衡輸出，修正後才測（見「修正後的上機實測」）。未測：DSD 播放；hynitron 觸控（測試機是 goodix，hynitron probe 時判定 `not this touchscreen`）。M21 沒有相機，camera.ko 只確認能載入。
 
 第一次實測時，有線播放 96 kHz 以上會失敗（藍牙正常）：audio HAL 開 PCM 14（`MI2S-LPAIF_VA-RX-PRIMARY`）時 hw_params 回 EINVAL，播放器只能退回 48 kHz。在裝置上用 `agmplay` 播靜音 WAV 確認：原廠模組 44.1/48/96/192 kHz 都能開，重建版 96 kHz 以上都失敗。原因是這條 DAI link 上 `msm-stub-rx` 的取樣率：公開原始碼是 `SNDRV_PCM_RATE_8000_48000`，原廠 stub_dlkm 是 8–768 kHz 並多了 DSD 格式。差異只在資料區的 `snd_soc_dai_driver`，所以比對工具判為 IDENTICAL（和上面的 pinctrl-khaje 同類）。
 

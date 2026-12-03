@@ -182,7 +182,7 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
   | quectel_cci_driver | 2/9 | `quectel_cci_load_result`, and `quectel_cci_register_subdev` with `typedef int (*subdev_probe)(void *)`. The other 7 use camera types that the stock Quectel header seems to define itself, and those cannot be recovered from the binary |
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
-- **Hardware testing**: the FiiO changes are rewritten from decompilation. Every rebuilt module except mmrm_test_module (259 in vendor_boot, 226 in vendor_dlkm, including camera, the Quectel modules and aw95016) has been written to an M21 together and its logs compared with the stock modules on the same kernel; after the [BUGS_EN.md](BUGS_EN.md) fixes (`236abe0`) it was written again and tested with runtime unloads and reloads (results in BUGS_EN.md). DSD playback and hynitron touch (the test unit uses goodix) are not tested yet (the M21 has no camera, so camera.ko was only checked to load); the 4.4 mm balanced output and real 192 kHz content were tested on the fixed build. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
+- **Hardware testing**: the FiiO changes are rewritten from decompilation. Every rebuilt module except mmrm_test_module (259 in vendor_boot, 226 in vendor_dlkm, including camera, the Quectel modules and aw95016) has been written to an M21 together and tested again after the fixes (`236abe0`); the test method and per-item results are in [BUGS_EN.md](BUGS_EN.md). Not tested yet: DSD playback, hynitron touch (the test unit uses goodix). The M21 has no camera, so camera.ko was only checked to load. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
 
 ## Module load lists and blocklists
 
@@ -205,3 +205,25 @@ The load sequence is described in section 2.2 of [../docs/M21-Kernel-Guide_EN.md
 - **Not on the vendor_boot lists**: `tz_log_dlkm.ko` in vendor_boot is on neither vendor_boot list; the vendor_dlkm copy is loaded from the vendor_dlkm `modules.load` (lines 196 and 245).
 - **The rebuilt modules use the same lists**: their file names match stock, so the lists need no change when they are swapped in; the vendor_dlkm lists written to the M21 are byte-identical to stock.
 - **When upgrading the kernel**: `mmrm_test_module` has no source and will not load once the KMI changes, but it is blocklisted anyway, so booting is unaffected. What matters is that no module on the vendor_boot list fails, and that the first module on the vendor_dlkm list loads.
+
+## Modules for the slim kernel
+
+main's slim variant (`VARIANT=slim scripts/build.sh`, see main's README) changes the CRCs of about 9,800 KMI symbols, so no stock module loads and every one must be replaced with a rebuilt one:
+
+```bash
+SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-slim
+```
+
+- `SLIM=1` also merges `vendor/bengal-m21-slim.config` after `bengal-m21.config`. The file is generated: the difference between main's regular and slim `.config` (93 options turned off), plus `CONFIG_LRU_GEN_ENABLED=y`. Regenerate it whenever the fragment changes; the command is in its header.
+- camera.ko uses `vendor/symvers/quectel-slim.symvers`: the two gpiolib-quectel export CRCs change with the KMI.
+- `zram.ko` and `zsmalloc.ko` in system_dlkm are GKI modules; take them from main's slim build (`make … O=~/out-m21-slim modules`).
+- `mmrm_test_module` has no source and cannot be rebuilt; it is blocklisted, so booting is unaffected.
+- After swapping them in, verify with `verify-all-modules.py` against the slim `vmlinux.symvers`.
+- `scripts/mkimg-slim.sh` packs five images into `~/m21-vendor/images-slim`:
+  - vendor_dlkm, system_dlkm, vendor_boot: stock content with the modules replaced by rebuilt copies stripped of debug info.
+  - vbmeta: stock vbmeta with the descriptors of those three partitions replaced. This leaves the signature stale, so only an unlocked bootloader accepts it.
+  - boot: packed from the slim Image.
+
+  Sizes, salts, UUIDs, SELinux labels and mkbootimg arguments are read from the stock images at run time; no firmware content is kept in the repo. The script writes nothing to the device; flash all five images together in fastbootd (`adb reboot fastboot`).
+
+Tested on the M21 on 2026-12-03: CRC verification shows 0 errors apart from `mmrm_test_module`; 310 modules load, and Wi-Fi, Bluetooth, USB, audio, touch and the media keys work.
