@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Claude Opus 5.5" <noreply@anthropic.com>
 Date: Mon, 23 Nov 2026 20:27:29 +0800
-Subject: [PATCH 2/2] fs: export filp_open/kernel_read/kernel_write without
+Subject: [PATCH 2/3] fs: export filp_open/kernel_read/kernel_write without
  namespace
 
 The FiiO M21 stock kernel (5.15.41-android13-8-gf7d0984aa5e2-dirty) exports

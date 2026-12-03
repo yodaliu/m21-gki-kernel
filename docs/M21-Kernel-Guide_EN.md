@@ -23,7 +23,7 @@ This document accompanies the **`m21-gki-kernel`** repository: <https://github.c
 
 | File | Purpose |
 |---|---|
-| `patches/` | The two source patches in Section 5 |
+| `patches/` | The three source patches in Section 5 |
 | `config/m21.config` | The final config produced in Section 5 |
 | `kmi/vmlinux.symvers` | KMI reference file for checking whether CRCs have changed |
 | `scripts/build.sh`, `scripts/pack.sh` | Automate the building and packaging in Sections 5–7 |
@@ -49,7 +49,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 | Kernel source | ACK `android13-5.15`, commit `3540cf724bf0fe246a3131fd1f3e9342fa03b03e` (Linux 5.15.220, KMI generation 8) |
 | Compiler | AOSP prebuilt clang r450784e (clang 14.0.7), the same as stock |
 | Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled** |
-| Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) |
+| Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling |
 | Key finding | The stock kernel has the `i2c-gpio` driver built in, but the stock `/proc/config.gz` shows `# CONFIG_I2C_GPIO is not set`. Without this driver, both USB/charging failures and resets during boot occur; see Section 8 |
 | Final artifacts | `5.15.220-m21-android13-8-g3540cf724bf0-dirty`, built entirely according to this document (without any debugging patches). Image SHA-256 `07d39903…486beb50`, boot.img SHA-256 `8830a1b8…754168d5`. On 2026-11-23, it was first verified using `fastboot boot`, then flashed to `boot_a`; the home screen appeared 35 seconds after reboot |
 
@@ -106,11 +106,12 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 Thus, “all modules are compatible” means that all 488 files passed static ABI checks, the number of modules loaded after boot on the device matches stock, and the main functions work normally. This **does not mean** that every module behaves exactly like stock in every hardware state.
 
-**Three Differences from the Stock Kernel That Must Be Addressed:**
+**Four Differences from the Stock Kernel That Must Be Addressed:**
 
 1. **i2c-gpio driver**: Built into stock (`soc:i2c_gpio` binds to `i2c-gpio`, with the `0-0022` fusb302 beneath it providing `extcon1`), yet not reflected in the config.
 2. **VFS export namespaces**: Stock `kernel_read`, `kernel_write`, and `filp_open` have no namespace; ACK places them under `VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver`. The stock `hynitron_touch.ko` uses these symbols but does not declare the import, so it cannot load unless this is fixed.
 3. **Module signatures / PROTECT**: Stock enables `MODULE_SIG=y` and `MODULE_SIG_PROTECT=y`. We do not have FiiO's key for our kernel, so these are simply disabled.
+4. **gpio_keys**: Stock modifies the built-in `gpio_keys.c` (restored from the stock kernel's disassembly). The buttons labelled `pre_key`, `next_key` and `play_key` need their state inverted; otherwise a press is reported as a release and play/pause needs two presses. It also adds `key_hold`, which SystemUI uses for HOLD (bit 0 turns it on, bits 1-6 block previous, next, play/pause, volume up, volume down and the function key), and `change_key_code`, which swaps previous/next and volume up/down.
 
 ---
 
