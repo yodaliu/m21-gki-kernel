@@ -228,4 +228,4 @@ SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-
 
   Without `SLIM=1`, `scripts/mkimg.sh` packs the modules in `~/m21-vendor/dist` for the regular kernel and writes only vendor_dlkm, vendor_boot and vbmeta to `~/m21-vendor/images`. system_dlkm and boot stay as they are (stock system_dlkm, boot from main); use it to put the fixed modules on the device (see [BUGS_EN.md](BUGS_EN.md)).
 
-Tested on the M21 on 2026-12-03: CRC verification shows 0 errors apart from `mmrm_test_module`; 310 modules load, and Wi-Fi, Bluetooth, USB, audio, touch and the media keys work.
+Tested on the M21 on 2026-12-03: CRC verification shows 0 errors apart from `mmrm_test_module`; 310 modules load, and Wi-Fi, Bluetooth, USB, audio, touch and the media keys work. Retested on 2026-12-04 with the WARNING fixes (`1c4878d`): 0 boot WARNINGs, and DSD playback and waking after screen-off also work (see [BUGS_EN.md](BUGS_EN.md)).

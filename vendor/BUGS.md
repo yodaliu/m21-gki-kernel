@@ -148,6 +148,8 @@ main 的一般版 kernel 5.15.223（`5.15.223-m21-android13-8-g59414d894462`）�
 - kgsl 對 `gfx3d_user` 的 device link 狀態為 `not tracked`（stateless）；cw221X 三個屬性為 `-r--r--r--`，讀取正常。
 - Wi-Fi、藍牙、充電、音訊、播放/暫停鍵、觸控、FiiO Music 播放 DSD、關螢幕後喚醒都正常，root 正常。
 
+精簡版 kernel（main 的 `VARIANT=slim`，release 字串相同）也測過：同一套修正以 `SLIM=1` 重建，用 `SLIM=1 scripts/mkimg.sh` 打包，把 vendor_boot、vendor_dlkm、system_dlkm、vbmeta、boot 全部寫入。結果相同：開機 WARNING 0 個（2026-12-03 還沒修正的精簡版是 4 個），310 個模組載入，上述功能與 root 都正常。
+
 ## 在執行中替換的實測結果
 
 這一節和下一節（開機時替換）都是修正前（和原廠行為相同的還原版）的實測結果；修正後的結果見上一節。

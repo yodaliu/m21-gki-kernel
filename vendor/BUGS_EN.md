@@ -148,6 +148,8 @@ Rebuilt the regular modules with `scripts/build-vendor-modules.sh`, packed them 
 - kgsl's device link to `gfx3d_user` shows `not tracked` (stateless); the three cw221X attributes are `-r--r--r--` and read normally.
 - Wi-Fi, Bluetooth, charging, audio, the play/pause key, touch, DSD playback in FiiO Music and waking after screen-off all work; root works.
 
+The slim kernel (main's `VARIANT=slim`, same release string) was tested too: the same fixes rebuilt with `SLIM=1`, packed with `SLIM=1 scripts/mkimg.sh`, and vendor_boot, vendor_dlkm, system_dlkm, vbmeta and boot all written. Same result: 0 boot WARNINGs (the unfixed slim set of 2026-12-03 had 4), 310 modules load, and the functions above and root all work.
+
 ## Runtime swap results
 
 This section and the next (boot-time swap) are results from before the fixes (the reconstruction that behaves like stock); the results after the fixes are in the previous section.
