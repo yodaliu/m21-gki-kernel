@@ -4,8 +4,8 @@
 #   2. each techpack as an external module against that build                                -> techpack modules
 #   3. the FiiO/Quectel modules reconstructed in vendor/fiio-modules (last step of "techpacks")
 # Sources come from scripts/fetch-vendor-sources.sh.  Output: $VOUT/kernel (in-tree) and $VDIST (all .ko).
-# The rebuilt modules are for reference and comparison (scripts/compare-vendor-modules.py); the M21 kernel
-# itself does not need them.  Usage: build-vendor-modules.sh [kernel|techpacks|all]   (default all)
+# The rebuilt modules are compared with stock (scripts/compare-vendor-modules.py) and carry the fixes in
+# vendor/BUGS.md; the regular M21 kernel also loads the stock ones.  Usage: build-vendor-modules.sh [kernel|techpacks|all]   (default all)
 # SLIM=1: for main's slim kernel (VARIANT=slim scripts/build.sh), whose KMI CRCs differ from stock: also merges
 # vendor/bengal-m21-slim.config and uses vendor/symvers/quectel-slim.symvers; output in $VWORK/{out,dist}-slim.
 # The modules then replace every stock module, so they are needed, not just for comparison.

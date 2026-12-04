@@ -1,6 +1,6 @@
 # 原廠 FiiO 模組的已知 bug
 
-還原 FW 1.1.0 的 36 個 FiiO/Quectel 私有模組（`fiio-modules/`）時，對照原廠 binary 和上機測試找到的問題。還原版原本刻意保留原廠行為，這些 bug 已在 commit `236abe0` 一次修正，其中第 10、11 項是修正後上機測試時才找到的（原廠模組仍有這些 bug）；每一項標出修正內容，沒修的也註明。修正後的上機結果見「修正後的上機實測」。
+還原 FW 1.1.0 的 36 個 FiiO/Quectel 私有模組（`fiio-modules/`）時，對照原廠 binary 和上機測試找到的問題。還原版原本刻意保留原廠行為，這些 bug 已在 commit `236abe0` 一次修正，其中第 10、11 項是修正後上機測試時才找到的；第 12 項和 Qualcomm 模組的兩個開機 WARNING 在 `1c4878d` 修正（原廠模組仍有這些 bug）；每一項標出修正內容，沒修的也註明。修正後的上機結果見「修正後的上機實測」。
 
 English: [BUGS_EN.md](BUGS_EN.md)
 
@@ -105,7 +105,7 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 
 **開機即有**：`cw221X_fuel_gauge` 的 `cw_batt_id`、`cw_batt_capacity`、`cw_batt_soh` 用 `__ATTR(…, 0644, …_show, NULL)` 宣告，有寫入權限卻沒有 `store`。`fiio_attr` 建立檔案時，`device_create_file()` 對每個屬性各印一次 WARNING（每次開機 3 個，重新 bind `fiio_attr` 時也會再出現）。
 
-**已修正**：三個屬性改成 `0444`。修正後讀取的值不變。
+**已修正（`1c4878d`）**：三個屬性改成 `0444`。修正後讀取的值不變。
 
 ## 修正後的上機實測
 
@@ -133,7 +133,7 @@ main 的一般版 kernel 5.15.223（`5.15.223-m21-android13-8-g59414d894462`）�
 | WARNING | 模組 | 處理 |
 |---|---|---|
 | `Unbalanced enable for IRQ` | goodix_gt9xx_ts | 第 4 項（`236abe0`） |
-| `device_create_file` ×3 | fiio_underlay_modules（cw221X 的屬性） | 第 12 項 |
+| `device_create_file` ×3 | fiio_underlay_modules（cw221X 的屬性） | 第 12 項（`1c4878d`） |
 | `device_links_driver_bound` | msm_kgsl | `patches/vendor/qcom/opensource/graphics-kernel/0003` |
 | `must wait for perf domains to be created` | sched_walt | `patches/kernel_platform/msm-kernel/0018` |
 
@@ -177,7 +177,7 @@ vendor_boot 換入 255 個、vendor_dlkm 換入 225 個重建模組，只保留�
 vendor_boot 259 個、vendor_dlkm 226 個全部換成重建模組，只保留原廠的 mmrm_test_module（原始碼沒有公開），含 camera、Quectel 模組與 aw95016。先寫回原廠的 vendor_boot、vendor_dlkm、vbmeta，在同一個 5.15.220-m21 kernel 下收集原廠模組的開機 log 當基準，再寫入重建版比對：
 
 - 開機正常，310 個模組全部載入，清單與原廠相同；開機 WARNING 5 個，位置與原廠相同；沒有 BUG/Oops、Unknown symbol 或版本不符。其餘差異只是 probe 順序與時序（deferred probe 重試次數、input 裝置編號）。
-- 實測正常：觸控、音量與播放鍵、HOLD、3.5mm 播放、藍牙播放、USB 拔插與充電、桌面模式開關。這一輪沒測 4.4mm 平衡輸出，修正後才測（見「修正後的上機實測」）。未測：DSD 播放；hynitron 觸控（測試機是 goodix，hynitron probe 時判定 `not this touchscreen`）。M21 沒有相機，camera.ko 只確認能載入。
+- 實測正常：觸控、音量與播放鍵、HOLD、3.5mm 播放、藍牙播放、USB 拔插與充電、桌面模式開關。這一輪沒測 4.4mm 平衡輸出，修正後才測（見「修正後的上機實測」）。未測：DSD 播放（2026-12-04 已測，見「開機 WARNING 全部消除」）；hynitron 觸控（測試機是 goodix，hynitron probe 時判定 `not this touchscreen`）。M21 沒有相機，camera.ko 只確認能載入。
 
 第一次實測時，有線播放 96 kHz 以上會失敗（藍牙正常）：audio HAL 開 PCM 14（`MI2S-LPAIF_VA-RX-PRIMARY`）時 hw_params 回 EINVAL，播放器只能退回 48 kHz。在裝置上用 `agmplay` 播靜音 WAV 確認：原廠模組 44.1/48/96/192 kHz 都能開，重建版 96 kHz 以上都失敗。原因是這條 DAI link 上 `msm-stub-rx` 的取樣率：公開原始碼是 `SNDRV_PCM_RATE_8000_48000`，原廠 stub_dlkm 是 8–768 kHz 並多了 DSD 格式。差異只在資料區的 `snd_soc_dai_driver`，所以比對工具判為 IDENTICAL（和上面的 pinctrl-khaje 同類）。
 

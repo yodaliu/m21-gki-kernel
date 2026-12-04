@@ -1,6 +1,6 @@
 # Known bugs in the stock FiiO modules
 
-Problems found while reconstructing the 36 FiiO/Quectel private modules of FW 1.1.0 (`fiio-modules/`), by comparing the stock binaries and by testing on the device. The reconstruction first kept the stock behaviour on purpose; these bugs are fixed in commit `236abe0`, items 10 and 11 being found while testing the fixes on the device (the stock modules still have them all). Each item says what was fixed, or that it was not. See "Device test after the fixes" for the results.
+Problems found while reconstructing the 36 FiiO/Quectel private modules of FW 1.1.0 (`fiio-modules/`), by comparing the stock binaries and by testing on the device. The reconstruction first kept the stock behaviour on purpose; these bugs are fixed in commit `236abe0`, items 10 and 11 being found while testing the fixes on the device; item 12 and two boot WARNINGs in Qualcomm modules are fixed in `1c4878d` (the stock modules still have them all). Each item says what was fixed, or that it was not. See "Device test after the fixes" for the results.
 
 Chinese version: [BUGS.md](BUGS.md)
 
@@ -105,7 +105,7 @@ Found while testing the fixes on the device: at load ts_core stores the touchscr
 
 **Every boot**: `cw_batt_id`, `cw_batt_capacity` and `cw_batt_soh` in `cw221X_fuel_gauge` are declared `__ATTR(…, 0644, …_show, NULL)`: write permission but no `store`. When `fiio_attr` creates the files, `device_create_file()` prints a WARNING for each (3 per boot, and again whenever `fiio_attr` is bound).
 
-**Fixed**: the three attributes are `0444`. The values read are unchanged.
+**Fixed (`1c4878d`)**: the three attributes are `0444`. The values read are unchanged.
 
 ## Device test after the fixes
 
@@ -133,7 +133,7 @@ main's regular kernel 5.15.223 (`5.15.223-m21-android13-8-g59414d894462`) with t
 | WARNING | Module | Fix |
 |---|---|---|
 | `Unbalanced enable for IRQ` | goodix_gt9xx_ts | item 4 (`236abe0`) |
-| `device_create_file` ×3 | fiio_underlay_modules (cw221X attributes) | item 12 |
+| `device_create_file` ×3 | fiio_underlay_modules (cw221X attributes) | item 12 (`1c4878d`) |
 | `device_links_driver_bound` | msm_kgsl | `patches/vendor/qcom/opensource/graphics-kernel/0003` |
 | `must wait for perf domains to be created` | sched_walt | `patches/kernel_platform/msm-kernel/0018` |
 
@@ -177,7 +177,7 @@ The first full swap hung at the boot screen with nothing in pstore. Bisecting th
 All 259 vendor_boot and 226 vendor_dlkm modules are rebuilt ones, including camera, the Quectel modules and aw95016; only mmrm_test_module (no public source) stays stock. The stock vendor_boot, vendor_dlkm and vbmeta were first written back to record a stock boot log on the same 5.15.220-m21 kernel, then the rebuilt images were written and compared:
 
 - The device boots, all 310 modules load and the list matches stock; the 5 boot WARNINGs are at the same places as with stock modules; no BUG/Oops, unknown symbols or version mismatches. The other differences are only probe order and timing (deferred probe retries, input device numbers).
-- Tested working: touch, volume and playback keys, HOLD, 3.5 mm playback, Bluetooth playback, USB plug/unplug and charging, and switching desktop mode on and off. The 4.4 mm balanced output was not tested in this round; it was tested after the fixes (see "Device test after the fixes"). Not tested: DSD playback; hynitron touch (the test unit uses goodix, and hynitron reports `not this touchscreen` at probe). The M21 has no camera, so camera.ko was only checked to load.
+- Tested working: touch, volume and playback keys, HOLD, 3.5 mm playback, Bluetooth playback, USB plug/unplug and charging, and switching desktop mode on and off. The 4.4 mm balanced output was not tested in this round; it was tested after the fixes (see "Device test after the fixes"). Not tested: DSD playback (tested on 2026-12-04, see "All boot WARNINGs removed"); hynitron touch (the test unit uses goodix, and hynitron reports `not this touchscreen` at probe). The M21 has no camera, so camera.ko was only checked to load.
 
 On the first test, wired playback at 96 kHz and above failed (Bluetooth was fine): the audio HAL got EINVAL from hw_params when opening PCM 14 (`MI2S-LPAIF_VA-RX-PRIMARY`), and the player fell back to 48 kHz. Playing silent WAVs with `agmplay` on the device confirmed it: the stock modules open 44.1/48/96/192 kHz, the rebuilt ones fail at 96 kHz and above. The cause is the `msm-stub-rx` rates on that DAI link: the public source has `SNDRV_PCM_RATE_8000_48000`, while the stock stub_dlkm has 8–768 kHz plus DSD formats. The difference is only in the data of the `snd_soc_dai_driver`, so the compare tool reported IDENTICAL (the same kind of difference as pinctrl-khaje above).
 

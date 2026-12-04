@@ -2,7 +2,7 @@
 
 The FiiO M21 FW 1.1.0 ships 311 vendor modules, and 275 of them are Qualcomm or upstream-Linux drivers. This directory rebuilds those 275 from public CodeLinaro sources and compares each one with the stock `.ko`. The other 36, FiiO/Quectel private modules without public source, are reconstructed from the stock binaries in `fiio-modules/`.
 
-The M21 kernel itself does not need any of this, because it loads the stock modules unchanged. The point is to see:
+The regular M21 kernel loads the stock modules unchanged, so it does not need these; the slim kernel needs every one of them (see the last section). The rebuilt modules also fix bugs and boot WARNINGs of the stock ones ([BUGS_EN.md](BUGS_EN.md)). The point is to see:
 
 - which parts of the public source match stock exactly;
 - where FiiO/Quectel changed Qualcomm code;
@@ -10,7 +10,7 @@ The M21 kernel itself does not need any of this, because it loads the stock modu
 
 Chinese version with full detail: [README.md](README.md)
 
-Known bugs in the stock FiiO modules, fixed in `236abe0`: [BUGS_EN.md](BUGS_EN.md)
+Known bugs and boot WARNINGs of the stock modules, fixed in `236abe0` and `1c4878d`: [BUGS_EN.md](BUGS_EN.md)
 
 ## Usage
 
@@ -46,14 +46,14 @@ Verdicts:
 
 - The stock vermagic `5.15.41-gf7d0984aa5e2-dirty` names a non-public FiiO/Quectel commit.
 - The tag was chosen by building candidate tags and counting identical in-tree modules (206/218).
-- `patches/kernel_platform/msm-kernel/` holds 6 upstream commits stock carries beyond the tag (gcc-khaje SDCC floor ops, 4 WALT commits, f4a82a39 dwc3 core as syscore device), 10 FiiO/Quectel changes reconstructed from the stock modules (0007–0016), and the Quectel headers camera needs (0017). `build-vendor-modules.sh` applies them, and skips them when already applied.
+- `patches/kernel_platform/msm-kernel/` holds 6 upstream commits stock carries beyond the tag (gcc-khaje SDCC floor ops, 4 WALT commits, f4a82a39 dwc3 core as syscore device), 10 FiiO/Quectel changes reconstructed from the stock modules (0007–0016), the Quectel headers camera needs (0017), and a WALT fix that removes a boot WARNING (0018, see BUGS_EN.md). `build-vendor-modules.sh` applies them, and skips them when already applied.
 
 **Techpacks** come from manifest `AU_LINUX_ANDROID_LA.VENDOR.13.2.0.R1.11.00.00.925.127`.
 
 - Projects that manifest does not list (audio, graphics, display, camera, video) use the newest commit before 2023-02-01 on the branch named in `SOURCES`.
 - qcacld-3.0 and qca-wifi-host-cmn: stock reports version `2.0.9.15N`, which is "Release 2.0.9.15N" (cabc600, 2023-01-17) on `wlan-cld3.driver.lnx.2.0.9.r1-rel`; cmn is the last commit before it on `wlan-cmn.driver.lnx.2.0.9.r1-rel` (509b149).
 - graphics is pinned to `aa5e1f9` (2023-01-16), chosen by scoring the branch history on symbols stock has and lacks.
-- `patches/vendor/qcom/opensource/<techpack>/` reverts upstream commits stock lacks, cherry-picks ones it has (original authors kept), and adds the reconstructed FiiO changes.
+- `patches/vendor/qcom/opensource/<techpack>/` reverts upstream commits stock lacks, cherry-picks ones it has (original authors kept), and adds the reconstructed FiiO changes; graphics-kernel 0003 is a fix for a boot WARNING (see BUGS_EN.md).
 
 **Build-host adjustments** (none change module code):
 
@@ -100,7 +100,7 @@ The other two CLOSE modules: socinfo (error branches of `quec_get_image_version`
 |---|---|---|
 | audio-kernel | revert 82ba6ff (snd card standby state) and 92a2717 (ion free lock); FiiO: on an APM close-all timeout, drop the fd list with `msm_audio_ion_free_fd_data()` instead of unmapping buffers the ADSP may still use; bengal machine driver routing (PRI MI2S RX to `fiio_codec`, SoC-driven I2S clocks and MCLK_2 with `qcom,mi2s-master`, `qcom,wcd-disabled`, external speaker GPIO and `Ext_Spk_Switch`); `msm-stub-rx` playback takes 8–768 kHz and DSD_U16_LE/DSD_U32_LE (the public source stops at 48 kHz, so the PRI MI2S RX link to the DAC refuses 96 kHz and up) | all 26 IDENTICAL |
 | securemsm-kernel | revert b5f2395 (qseecom 32-bit compat) | all IDENTICAL |
-| graphics-kernel | upstream 4d87657 (deferred_destroy NULL fix), revert 085a050 | msm_kgsl CLOSE (CFI jump-table numbering only) |
+| graphics-kernel | upstream 4d87657 (deferred_destroy NULL fix), revert 085a050; plus 0003: a stateless device link that removes a boot WARNING (not in stock, see BUGS_EN.md) | msm_kgsl CLOSE (CFI jump-table numbering only; compared before 0003) |
 | qcacld-3.0 | upstream 5a1d5c8 (ignore CSA to an invalid channel) and f0b7c74 (11BE AP connect fix); FiiO/Quectel: stop the RSO stop timer only on HO_FAILED or a successful RSO_STATUS (notif_params 0), with a log; log notif_params in roam events; a roam start in ROAMING_IN_PROG is not an error; `read_mac_addr_from_mac_file` defaults to 1 (MAC address from the mac file) | qca_cld3_wlan CLOSE (CFI jump-table numbering only) |
 | display-drivers | revert 5d6cec2 (stock keeps these error logs), revert a551760 (stock's rotator does not set `DMA_ATTR_SKIP_CPU_SYNC`); FiiO: in-cell touch reset `qcom,platform-tp-reset-gpio`, keep reset/disp_en on at power off during gesture wake-up, look up the touch driver's `ts module` data through `fiio_device_register` | msm_drm CLOSE (all function sizes match; only the numbering of LTO-renamed static functions differs) |
 | bt-kernel | FiiO: btfm_slim gets back the empty `btfm_slim_get_hwep_details` that stock has and the public source lacks | bt_fm_slim IDENTICAL |
@@ -114,7 +114,7 @@ Each remaining CLOSE module was checked by disassembly:
 - rmnet_core: all function sizes match; the count comes from how the compare tool handles same-name static functions.
 - msm_drm: all function sizes match; only the numbers of LTO-renamed static functions such as `_copy_from_user` and `readl` differ (for example `.7118` vs `.7119`).
 
-**CRC and load-order check** (`results/crc-verify.txt`): the 310 rebuilt modules (274 Qualcomm + 36 reconstructed FiiO) were swapped into the full stock partition trees (487 files) and checked with `scripts/verify-all-modules.py` against the 5.15.220-m21 `vmlinux.symvers`.
+**CRC and load-order check** (`results/crc-verify.txt`): the 310 rebuilt modules (274 Qualcomm + 36 reconstructed FiiO) were swapped into the full stock partition trees (487 files) and checked with `scripts/verify-all-modules.py` against the 5.15.220-m21 `vmlinux.symvers` (the 5.15.223 KMI is identical, `crc_diff=0`).
 
 - Stock passes.
 - With the rebuilt modules there are **0 CRC mismatches** (23,088 kernel and 2,437 inter-module references resolved; no import lacks a version record). The rebuilt aw95016 records the rebuilt gpiolib-quectel CRCs.
@@ -182,7 +182,7 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
   | quectel_cci_driver | 2/9 | `quectel_cci_load_result`, and `quectel_cci_register_subdev` with `typedef int (*subdev_probe)(void *)`. The other 7 use camera types that the stock Quectel header seems to define itself, and those cannot be recovered from the binary |
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
-- **Hardware testing**: the FiiO changes are rewritten from decompilation. Every rebuilt module except mmrm_test_module (259 in vendor_boot, 226 in vendor_dlkm, including camera, the Quectel modules and aw95016) has been written to an M21 together and tested again after the fixes (`236abe0`); the test method and per-item results are in [BUGS_EN.md](BUGS_EN.md). Not tested yet: DSD playback, hynitron touch (the test unit uses goodix). The M21 has no camera, so camera.ko was only checked to load. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
+- **Hardware testing**: the FiiO changes are rewritten from decompilation. Every rebuilt module except mmrm_test_module (259 in vendor_boot, 226 in vendor_dlkm, including camera, the Quectel modules and aw95016) has been written to an M21 together and tested again after the fixes (`236abe0`); on 2026-12-04 the WARNING-free build (`1c4878d`) was tested on the regular 5.15.223 kernel, DSD playback in FiiO Music included. The test method and per-item results are in [BUGS_EN.md](BUGS_EN.md). Not tested yet: hynitron touch (the test unit uses goodix). The M21 has no camera, so camera.ko was only checked to load. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
 
 ## Module load lists and blocklists
 

@@ -1,6 +1,6 @@
 # 原廠 vendor 模組的公開原始碼還原
 
-FiiO M21 FW 1.1.0 共有 311 個 vendor 模組。其中 275 個屬於 Qualcomm（含上游 Linux 驅動），本目錄從 CodeLinaro 的公開原始碼重新建置這些模組，再逐一和原廠 `.ko` 比對；其餘 36 個 FiiO/Quectel 私有模組沒有公開原始碼，在 `fiio-modules/` 從原廠 binary 逆向還原。M21 kernel 本身不需要這些模組（原廠模組可以直接載入，見 [../docs/M21-Kernel-Guide.md](../docs/M21-Kernel-Guide.md)）。這裡的用途是：
+FiiO M21 FW 1.1.0 共有 311 個 vendor 模組。其中 275 個屬於 Qualcomm（含上游 Linux 驅動），本目錄從 CodeLinaro 的公開原始碼重新建置這些模組，再逐一和原廠 `.ko` 比對；其餘 36 個 FiiO/Quectel 私有模組沒有公開原始碼，在 `fiio-modules/` 從原廠 binary 逆向還原。M21 的一般版 kernel 可以直接載入原廠模組（見 [../docs/M21-Kernel-Guide.md](../docs/M21-Kernel-Guide.md)），不一定要用這些模組；精簡版 kernel 則必須全部換成重建版（見最後一節）。重建模組也修正了原廠模組的 bug 和開機 WARNING（見 [BUGS.md](BUGS.md)）。這裡的用途是：
 
 - 確認公開原始碼的哪些部分和原廠完全一致；
 - 找出 FiiO/Quectel 修改過的部分；
@@ -17,14 +17,14 @@ English: [README_EN.md](README_EN.md)
 | `modules/qcom-intree.list` | 218 個 msm-kernel 樹內模組 |
 | `modules/qcom-techpack.list` | 57 個 techpack（外部模組）模組 |
 | `modules/fiio-private.list` | 36 個原廠沒有公開原始碼的 FiiO/Quectel/第三方晶片模組（已在 `fiio-modules/` 還原） |
-| `patches/kernel_platform/msm-kernel/` | 樹內模組的 patch：6 個上游 commit（0001–0006）＋ 10 個從原廠模組還原的 FiiO/Quectel 修改（0007–0016）＋ camera 需要的 Quectel 標頭（0017） |
-| `patches/vendor/qcom/opensource/<techpack>/` | techpack 的 patch：audio-kernel、bt-kernel、camera-kernel、display-drivers、graphics-kernel、securemsm-kernel、wlan/qcacld-3.0（上游 commit／revert ＋ 還原的 FiiO／Quectel 修改） |
+| `patches/kernel_platform/msm-kernel/` | 樹內模組的 patch：6 個上游 commit（0001–0006）＋ 10 個從原廠模組還原的 FiiO/Quectel 修改（0007–0016）＋ camera 需要的 Quectel 標頭（0017）＋ 消除開機 WARNING 的 WALT 修正（0018，見 BUGS.md） |
+| `patches/vendor/qcom/opensource/<techpack>/` | techpack 的 patch：audio-kernel、bt-kernel、camera-kernel、display-drivers、graphics-kernel、securemsm-kernel、wlan/qcacld-3.0（上游 commit／revert ＋ 還原的 FiiO／Quectel 修改；graphics-kernel 的 0003 是消除開機 WARNING 的修正，見 BUGS.md） |
 | `symvers/fiio-private.symvers`、`symvers/quectel.symvers` | FiiO 私有模組 `fiio_primary_modules` 導出給 msm_drm 的 3 個符號，以及 gpiolib-quectel、quectel_cci_driver 導出給 camera 的符號與 CRC（只有 ABI 中繼資料） |
 | `fiio-modules/` | 從原廠 binary 逆向還原的 FiiO 模組原始碼：`primary_modules/`（`fiio_primary_modules`，9 個 .c）、`test/`（4 個除錯／測試模組）、`extcon/`、`codecs/`、`input/`（按鍵、觸控、goodix gt9xx 與 hynitron 觸控、aw95016 GPIO 擴充晶片）、`usb/`（fusb302 與 aw35615 Type-C PD）、`misc/`、`leds/`、`underlay_modules/`、`fiio_config/`、`fpga/`（FPGA 載入與介面）、`board/`（類比板）、`power/`（電量計、充電 IC、電源板、charger manager）、`quectel/`（Quectel 的 gpio 層、CCI 橋接與測試、模組檢查）、`include/linux/`（Quectel 標頭，檔名與行號依原廠 camera.ko 的 DWARF）、`include/fiio/`（共用標頭，結構依原廠 DWARF），共 36 個模組 |
 | `results/qcom-intree.txt`、`results/qcom-techpack.txt` | 比對結果（每個模組一行） |
 | `results/fiio-modules.txt` | FiiO/Quectel 模組比對結果（每個模組一行） |
 | `results/crc-verify.txt` | 換入重建模組後的 CRC 與載入順序驗證結果 |
-| `BUGS.md` | 原廠 FiiO 模組的已知 bug（大多在卸載時出現；已在 `236abe0` 修正） |
+| `BUGS.md` | 原廠模組的已知 bug 與開機 WARNING（bug 大多在卸載時出現；已在 `236abe0`、`1c4878d` 修正） |
 | `module-lists/` | FW 1.1.0 原廠 vendor_boot、vendor_dlkm、system_dlkm 的 `modules.load` 與 `modules.blocklist`（見最後一節） |
 | `../scripts/fetch-vendor-sources.sh` | 依 `SOURCES` 抓取原始碼（shallow fetch，約 1.5 GB） |
 | `../scripts/build-vendor-modules.sh` | 建置樹內模組（`kernel`）和 techpack（`techpacks`），預設 `all` |
@@ -129,7 +129,7 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
 |---|---|---|
 | audio-kernel | revert 82ba6ff（snd card standby 狀態）、revert 92a2717（ion free 加鎖）；FiiO：APM close-all 逾時時改用 `msm_audio_ion_free_fd_data()`，不 unmap ADSP 可能仍在用的 buffer；bengal machine driver 的 FiiO 音訊路由（PRI MI2S RX 接 `fiio_codec`、`qcom,mi2s-master` 時由 SoC 送出 I2S 時脈與 MCLK_2、`qcom,wcd-disabled`、外接喇叭 GPIO 與 `Ext_Spk_Switch` 控制項）；`msm-stub-rx` 播放支援 8–768 kHz 與 DSD_U16_LE／DSD_U32_LE（公開版只到 48 kHz，接 DAC 的 PRI MI2S RX 因此無法播 96 kHz 以上） | 26 個模組全部 IDENTICAL |
 | securemsm-kernel | revert b5f2395（qseecom 32 位元 compat） | 全部 IDENTICAL |
-| graphics-kernel | 上游 4d87657（deferred_destroy 空指標修正）、revert 085a050 | msm_kgsl CLOSE（只差 CFI jump table 的編號） |
+| graphics-kernel | 上游 4d87657（deferred_destroy 空指標修正）、revert 085a050；另有 0003：device link 改為 stateless，消除開機 WARNING（原廠沒有，見 BUGS.md） | msm_kgsl CLOSE（只差 CFI jump table 的編號；比對時還沒有 0003） |
 | qcacld-3.0 | 上游 5a1d5c8（無效頻道的 CSA 改為忽略）、f0b7c74（11BE AP 連線修正）；FiiO/Quectel：RSO stop timer 只在 HO_FAILED 或 RSO_STATUS 成功（notif_params 為 0）時停止並印出 log、漫遊事件 log 加印 notif_params、ROAMING_IN_PROG 時再收到 roam start 不視為錯誤、`read_mac_addr_from_mac_file` 預設改為 1（從 mac 檔讀取 MAC 位址） | qca_cld3_wlan CLOSE（只差 CFI jump table 的編號） |
 | display-drivers | revert 5d6cec2（原廠仍保留這些錯誤 log）、revert a551760（原廠 rotator 不設 `DMA_ATTR_SKIP_CPU_SYNC`）；FiiO：in-cell 觸控面板的 `qcom,platform-tp-reset-gpio` 重置、手勢喚醒時關機不關 reset/disp_en、透過 `fiio_device_register` 取得觸控驅動的 `ts module` 資料 | msm_drm CLOSE（函式大小全部相同，只差 LTO 改名 static 函式的編號） |
 | bt-kernel | FiiO：btfm_slim 加回原廠有、公開原始碼沒有的空函式 `btfm_slim_get_hwep_details` | bt_fm_slim IDENTICAL |
@@ -147,7 +147,7 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 
 ### CRC 與載入驗證
 
-把 310 個重建模組（Qualcomm 274 個＋FiiO 還原 36 個）換進原廠三個分區的完整結構（共 487 個檔案；有些模組同時在 vendor_boot 和 vendor_dlkm），再用 `scripts/verify-all-modules.py` 對照 5.15.220-m21 的 `vmlinux.symvers` 離線驗證。結果在 `results/crc-verify.txt`：
+把 310 個重建模組（Qualcomm 274 個＋FiiO 還原 36 個）換進原廠三個分區的完整結構（共 487 個檔案；有些模組同時在 vendor_boot 和 vendor_dlkm），再用 `scripts/verify-all-modules.py` 對照 5.15.220-m21 的 `vmlinux.symvers` 離線驗證（5.15.223 的 KMI 與它完全相同，`crc_diff=0`）。結果在 `results/crc-verify.txt`：
 
 - 原廠模組（基準）：PASS。
 - 換入重建模組後：
@@ -216,7 +216,7 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
   | quectel_cci_driver | 2/9 | `quectel_cci_load_result`，以及用 `typedef int (*subdev_probe)(void *)` 的 `quectel_cci_register_subdev`。另外 7 個含 camera 型別，原廠 Quectel 標頭應該自帶一份，內容無法從 binary 還原 |
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
-- **上機實測**：還原的 FiiO 修改是依反編譯結果重寫的。除了 mmrm_test_module，全部重建模組（vendor_boot 259 個、vendor_dlkm 226 個，含 camera、Quectel 模組與 aw95016）已同時寫進 M21 實測，修正 bug 後（`236abe0`）也重新測過；測試方法與逐項結果見 [BUGS.md](BUGS.md)。尚未實測：DSD 播放、hynitron 觸控（測試機用的是 goodix）。M21 沒有相機，camera.ko 只確認能載入。寫進裝置前務必備份原廠分區，風險自負。
+- **上機實測**：還原的 FiiO 修改是依反編譯結果重寫的。除了 mmrm_test_module，全部重建模組（vendor_boot 259 個、vendor_dlkm 226 個，含 camera、Quectel 模組與 aw95016）已同時寫進 M21 實測，修正 bug 後（`236abe0`）也重新測過；2026-12-04 又在 5.15.223 一般版 kernel 上測過消除 WARNING 的版本（`1c4878d`，含 FiiO Music 播放 DSD）。測試方法與逐項結果見 [BUGS.md](BUGS.md)。尚未實測：hynitron 觸控（測試機用的是 goodix）。M21 沒有相機，camera.ko 只確認能載入。寫進裝置前務必備份原廠分區，風險自負。
 
 ## 模組載入清單與封鎖清單
 
