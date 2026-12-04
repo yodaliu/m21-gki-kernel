@@ -1,5 +1,7 @@
 dist/
 dist-slim/
+dist-ksu/
+dist-slim-ksu/
 *.img
 Image
 *.log

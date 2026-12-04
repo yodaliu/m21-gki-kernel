@@ -8,8 +8,8 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13)
 
 | 路徑 | 內容 |
 |---|---|
-| `UPSTREAM` | 上游的 URL、分支、commit、版本、KMI generation，以及 `LOCALVERSION` |
-| `patches/` | 套用在上游 commit 上的補丁（`git format-patch` 格式） |
+| `UPSTREAM` | 上游的 URL、分支、commit、版本、KMI generation、`LOCALVERSION`，以及內建 KernelSU 的版本 |
+| `patches/` | 套用在上游 commit 上的補丁（`git format-patch` 格式；0004 是選用的 KernelSU 掛勾，見「內建 KernelSU」） |
 | `config/m21.config` | 完整的 kernel config：原廠 config，加上 `CONFIG_I2C_GPIO=y`，並關閉 `MODULE_SIG` 與 `TRIM_UNUSED_KSYMS` |
 | `config/m21-slim.fragment` | 選用的精簡版設定，套在 `m21.config` 上（見「精簡版」） |
 | `kmi/vmlinux.symvers` | KMI 參考檔：每次建置都和它比對，CRC 與命名空間都不能改變 |
@@ -99,6 +99,22 @@ scripts/pack.sh ~/out-m21-slim/arch/arm64/boot/Image dist-slim/M21-boot-slim.img
 ```
 
 2026-12-03 在 M21 實測（5.15.223，含重建的全部模組）：310 個模組載入、無 BUG／Oops，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常，`MemTotal` 多出約 9.4 MB。
+
+## 內建 KernelSU
+
+`KSU=1 scripts/build.sh` 會把 [KernelSU](https://kernelsu.org) 編進 kernel，不必再用 APatch 修補 boot.img。KernelSU 的版本固定在 `UPSTREAM` 的 `KSU_TAG`／`KSU_COMMIT`（目前 v3.3.1）。補丁 0004 只在 `drivers/kernelsu` 存在時才讀取 KernelSU 的 Kconfig；`build.sh` 在 `KSU=1` 時建立這個連結，否則移除它，所以不開 KernelSU 的建置不受影響。KernelSU 只用 kprobes，不改動任何導出符號，KMI 比對照樣是 `crc_diff=0`，可以和 `VARIANT=slim` 一起用。
+
+```bash
+git clone --filter=blob:none https://github.com/tiann/KernelSU.git ~/KernelSU   # 不能用 --depth：版本號是 commit 數
+git -C ~/KernelSU checkout v3.3.1
+KSU=1 scripts/build.sh                     # 輸出到 ~/out-m21-ksu 與 dist-ksu/
+VARIANT=slim KSU=1 scripts/build.sh        # 精簡版：~/out-m21-slim-ksu 與 dist-slim-ksu/
+scripts/pack.sh dist-ksu/Image
+```
+
+寫入 boot 後安裝同版本的 KernelSU Manager（GitHub Release 的 `KernelSU_v3.3.1_32680-release.apk`），在 App 裡授權需要 root 的程式。kernel 內建了官方 Manager 的簽章雜湊，只認官方簽署的 App。原本用 APatch 的話，`/data/adb/ap`、`/data/adb/apd` 會留在裝置上，不影響 KernelSU。
+
+2026-12-05 在 M21 實測（精簡版 ＋ KernelSU，搭配重建的全部模組，只換 boot）：開機 WARNING 0 個，310 個模組載入；KernelSU 版本 32680，Manager 被辨識，`su` 取得 `uid=0`（`u:r:ksu:s0`）。
 
 ## 授權
 

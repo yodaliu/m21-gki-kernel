@@ -51,7 +51,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`** |
 | 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
-| 實測版本 | ① 2026-11-23：`5.15.220-m21-android13-8-g3540cf724bf0-dirty`（只有補丁 ①②），先 `fastboot boot` 驗證再寫入 `boot_a`，重開機 35 秒進入桌面；沒有補丁 ③，播放/暫停要按兩次 ② 2026-12-02：5.15.223 一般版，同樣缺補丁 ③ ③ 2026-12-03：5.15.223 精簡版（見 README）含三個補丁，`5.15.223-m21-android13-8-g59414d894462`，Image SHA-256 `1cec130b…4b43b867`，boot.img SHA-256 `335c5682…9cd8153d`（APatch 修補前），寫入 `boot_a` 後播放/暫停按一次就動作 ④ 2026-12-04：5.15.223 一般版含三個補丁，同一個 release 字串，Image SHA-256 `ae2da14f…da6d7079`，boot.img SHA-256 `999cb249…cbf914d5`（APatch 修補前），搭配原廠 vendor_boot、vendor_dlkm、system_dlkm、vbmeta。先 `fastboot boot` 驗證：310 個模組全部載入，Wi-Fi、藍牙、充電、音訊正常，播放/暫停按一次就動作，FiiO Music 播放 DSD64/128/256 正常；APatch 修補後寫入 `boot_a`，重開機 35 秒進入桌面，root 正常。開機時的 6 個 WARNING 都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`） |
+| 實測版本 | ① 2026-11-23：`5.15.220-m21-android13-8-g3540cf724bf0-dirty`（只有補丁 ①②），先 `fastboot boot` 驗證再寫入 `boot_a`，重開機 35 秒進入桌面；沒有補丁 ③，播放/暫停要按兩次 ② 2026-12-02：5.15.223 一般版，同樣缺補丁 ③ ③ 2026-12-03：5.15.223 精簡版（見 README）含三個補丁，`5.15.223-m21-android13-8-g59414d894462`，Image SHA-256 `1cec130b…4b43b867`，boot.img SHA-256 `335c5682…9cd8153d`（APatch 修補前），寫入 `boot_a` 後播放/暫停按一次就動作 ④ 2026-12-04：5.15.223 一般版含三個補丁，同一個 release 字串，Image SHA-256 `ae2da14f…da6d7079`，boot.img SHA-256 `999cb249…cbf914d5`（APatch 修補前），搭配原廠 vendor_boot、vendor_dlkm、system_dlkm、vbmeta。先 `fastboot boot` 驗證：310 個模組全部載入，Wi-Fi、藍牙、充電、音訊正常，播放/暫停按一次就動作，FiiO Music 播放 DSD64/128/256 正常；APatch 修補後寫入 `boot_a`，重開機 35 秒進入桌面，root 正常。開機時的 6 個 WARNING 都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`） ⑤ 2026-12-05：精簡版內建 KernelSU v3.3.1（補丁 ①–④，`5.15.223-m21-android13-8-ga4e29632d82b`），boot.img SHA-256 `43028e8a…3b3c3737`，只寫入 `boot_a`（其他分區沿用重建模組）。開機 WARNING 0 個，310 個模組載入；安裝 KernelSU Manager 後 `su` 取得 root |
 
 ---
 
@@ -220,6 +220,9 @@ git -C ~/kernel-common am /path/to/m21-gki-kernel/patches/0003-Input-gpio-keys-r
 
 少了這個補丁，播放/暫停、上一首、下一首的狀態會反轉，播放/暫停要按兩次才會動作。
 
+**補丁 4（選用）：`drivers/Kconfig`、`drivers/Makefile`**
+只在 `drivers/kernelsu` 存在時才讀取 KernelSU 的 Kconfig，讓 KernelSU 可以編進 kernel；沒有這個連結時建置結果不變。用法見 README 的「內建 KernelSU」。
+
 **config**
 
 ```bash
@@ -286,7 +289,7 @@ EOF
 
 | root 方案 | root 存在哪裡 | 暫啟或寫入本 kernel 後 |
 |---|---|---|
-| APatch、KernelSU（修補 boot 或 kernel） | boot 分區的 kernel | **root 消失**，除非先用同一個工具修補 `m21-boot.img`（本文實測過 APatch 修補後可正常使用） |
+| APatch、KernelSU（修補 boot 或 kernel） | boot 分區的 kernel | **root 消失**，除非先用同一個工具修補 `m21-boot.img`（本文實測過 APatch 修補後可正常使用）。用 `KSU=1` 建置的 kernel 已內建 KernelSU，寫入後裝 Manager 即可，不需修補（見 README） |
 | Magisk 修補 init_boot | init_boot 的 ramdisk，本 kernel 不會碰到 | 應該**仍有 root**：本 kernel 沿用分區裡的 init_boot。這點是推論，本文沒有實測 |
 
 不論哪種方案，備份都要在暫啟**之前**完成。

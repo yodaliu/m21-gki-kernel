@@ -6,6 +6,8 @@
 #   --check  only verify toolchain, source tree and patches; do not build
 # Environment (optional):
 #   VARIANT  empty (stock-compatible KMI) or slim
+#   KSU    1: build KernelSU (KSU_COMMIT in UPSTREAM) into the kernel; adds -ksu to OUT and DIST
+#   KSU_SRC  KernelSU clone with history (not --depth; the version is its commit count)  default: $HOME/KernelSU
 #   SRC    ACK git clone (shallow is fine)      default: $HOME/kernel-common
 #   OUT    build output directory               default: $HOME/out-m21 (slim: $HOME/out-m21-slim)
 #   CLANG  AOSP prebuilt clang r450784e         default: $HOME/toolchains/clang-r450784e
@@ -16,10 +18,11 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/UPSTREAM"
 VARIANT=${VARIANT:-}; case $VARIANT in ""|slim) ;; *) echo "ERROR: VARIANT must be empty or slim" >&2; exit 1;; esac
-SFX=${VARIANT:+-$VARIANT}
-SRC=${SRC:-$HOME/kernel-common}; OUT=${OUT:-$HOME/out-m21$SFX}
+KSU=${KSU:-}; case $KSU in ""|1) ;; *) echo "ERROR: KSU must be empty or 1" >&2; exit 1;; esac
+VSFX=${VARIANT:+-$VARIANT}; SFX=$VSFX${KSU:+-ksu}
+SRC=${SRC:-$HOME/kernel-common}; OUT=${OUT:-$HOME/out-m21$SFX}; KSU_SRC=${KSU_SRC:-$HOME/KernelSU}
 CLANG=${CLANG:-$HOME/toolchains/clang-r450784e}; DIST=${DIST:-$ROOT/dist$SFX}; JOBS=${JOBS:-$(nproc)}
-SYMVERS_REF=${SYMVERS_REF:-$ROOT/kmi/vmlinux$SFX.symvers}
+SYMVERS_REF=${SYMVERS_REF:-$ROOT/kmi/vmlinux$VSFX.symvers}
 export PATH=$CLANG/bin:$PATH
 export GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-$(git config user.name || echo m21-build)}
 export GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-$(git config user.email || echo m21-build@localhost)}
@@ -30,6 +33,12 @@ clang --version | head -1 | grep -q 'r450784e' || die "expected AOSP clang r4507
 git -C "$SRC" cat-file -e "$UPSTREAM_COMMIT^{commit}" 2>/dev/null || die "$SRC lacks $UPSTREAM_COMMIT (git -C $SRC fetch --depth 1 origin $UPSTREAM_COMMIT)"
 git -C "$SRC" merge-base --is-ancestor "$UPSTREAM_COMMIT" HEAD || die "$SRC HEAD is not based on $UPSTREAM_COMMIT (git -C $SRC switch --detach $UPSTREAM_COMMIT)"
 grep -qx "KMI_GENERATION=$KMI_GENERATION" "$SRC/build.config.common" || die "KMI_GENERATION in $SRC differs from $KMI_GENERATION"
+if [ -n "$KSU" ]; then
+  [ "$(git -C "$KSU_SRC" rev-parse HEAD 2>/dev/null)" = "$KSU_COMMIT" ] \
+    || die "$KSU_SRC is not at $KSU_TAG (git clone --filter=blob:none $KSU_URL $KSU_SRC; git -C $KSU_SRC checkout $KSU_TAG)"
+  [ ! -f "$KSU_SRC/.git/shallow" ] || die "$KSU_SRC is shallow; KernelSU takes its version from the commit count"
+  [ -z "$(git -C "$KSU_SRC" status --short)" ] || die "$KSU_SRC has local changes"
+fi
 
 pending=0   # a patch counts as applied if it reverse-applies cleanly
 for p in "$ROOT"/patches/*.patch; do
@@ -42,7 +51,11 @@ if [ "${1:-}" = --check ]; then [ $pending = 0 ] || die "patches not applied (ru
 
 m() { make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 BRANCH="$UPSTREAM_BRANCH" KMI_GENERATION="$KMI_GENERATION" "$@"; }
 mkdir -p "$OUT" "$DIST"
+# drivers/kernelsu (untracked) is what patch 0004 sources; without it CONFIG_KSU does not exist
+if [ -n "$KSU" ]; then ln -sfn "$KSU_SRC/kernel" "$SRC/drivers/kernelsu"
+elif [ -L "$SRC/drivers/kernelsu" ]; then rm "$SRC/drivers/kernelsu"; fi
 cp "$ROOT/config/m21.config" "$OUT/.config"
+[ -z "$KSU" ] || "$SRC/scripts/config" --file "$OUT/.config" -e KSU
 FRAG=$ROOT/config/m21-slim.fragment
 if [ "$VARIANT" = slim ]; then   # fragment lines: "# CONFIG_X is not set" or "CONFIG_X=y"
   sed -n 's/^# CONFIG_\([A-Za-z0-9_]*\) is not set$/-d \1/p; s/^CONFIG_\([A-Za-z0-9_]*\)=y$/-e \1/p' "$FRAG" \
@@ -55,9 +68,11 @@ if [ "$VARIANT" = slim ]; then   # every fragment option must survive olddefconf
         grep '^CONFIG_' "$FRAG" | while read -r l; do grep -qxF "$l" "$OUT/.config" || echo "$l"; done)
   [ -z "$bad" ] || die "olddefconfig overrode slim options: $(echo $bad)"
 else
-  diff -q <(grep '^CONFIG_' "$ROOT/config/m21.config") <(grep '^CONFIG_' "$OUT/.config") >/dev/null \
+  diff -q <({ grep '^CONFIG_' "$ROOT/config/m21.config"; [ -z "$KSU" ] || echo CONFIG_KSU=y; } | sort) \
+          <(grep '^CONFIG_' "$OUT/.config" | sort) >/dev/null \
     || die "olddefconfig changed the config; review with scripts/update-upstream.sh or update config/m21.config"
 fi
+[ -z "$KSU" ] || grep -qx CONFIG_KSU=y "$OUT/.config" || die "CONFIG_KSU=y did not survive olddefconfig"
 SECONDS=0
 m -j"$JOBS" Image > "$DIST/build.log" 2>&1 || { tail -20 "$DIST/build.log"; die "build failed (see $DIST/build.log)"; }
 echo "build OK in ${SECONDS}s"

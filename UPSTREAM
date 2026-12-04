@@ -6,3 +6,7 @@ UPSTREAM_COMMIT=b2db35955f70d03f33f643ba1073cb94ea45f1f4
 UPSTREAM_VERSION=5.15.223
 KMI_GENERATION=8
 LOCALVERSION=-m21
+# KernelSU built in by scripts/build.sh KSU=1 (https://kernelsu.org)
+KSU_URL=https://github.com/tiann/KernelSU.git
+KSU_TAG=v3.3.1
+KSU_COMMIT=0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d
