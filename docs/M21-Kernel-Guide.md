@@ -51,7 +51,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`** |
 | 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
-| 實測版本 | ① 2026-11-23：`5.15.220-m21-android13-8-g3540cf724bf0-dirty`（只有補丁 ①②），先 `fastboot boot` 驗證再寫入 `boot_a`，重開機 35 秒進入桌面；沒有補丁 ③，播放/暫停要按兩次 ② 2026-12-02：5.15.223 一般版，同樣缺補丁 ③ ③ 2026-12-03：5.15.223 精簡版（見 README）含三個補丁，`5.15.223-m21-android13-8-g59414d894462`，Image SHA-256 `1cec130b…4b43b867`，boot.img SHA-256 `335c5682…9cd8153d`（APatch 修補前），寫入 `boot_a` 後播放/暫停按一次就動作 ④ 2026-12-04：5.15.223 一般版含三個補丁，同一個 release 字串，Image SHA-256 `ae2da14f…da6d7079`，boot.img SHA-256 `999cb249…cbf914d5`（APatch 修補前），搭配原廠 vendor_boot、vendor_dlkm、system_dlkm、vbmeta。先 `fastboot boot` 驗證：310 個模組全部載入，Wi-Fi、藍牙、充電、音訊正常，播放/暫停按一次就動作，FiiO Music 播放 DSD64/128/256 正常；APatch 修補後寫入 `boot_a`，重開機 35 秒進入桌面，root 正常。開機時的 6 個 WARNING 都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`） ⑤ 2026-12-05：精簡版內建 KernelSU v3.3.1（補丁 ①–④，`5.15.223-m21-android13-8-ga4e29632d82b`），boot.img SHA-256 `43028e8a…3b3c3737`，只寫入 `boot_a`（其他分區沿用重建模組）。開機 WARNING 0 個，310 個模組載入；安裝 KernelSU Manager 後 `su` 取得 root |
+| 實測版本 | ① 2026-11-23：`5.15.220-m21-android13-8-g3540cf724bf0-dirty`（只有補丁 ①②），先 `fastboot boot` 驗證再寫入 `boot_a`，重開機 35 秒進入桌面；沒有補丁 ③，播放/暫停要按兩次 ② 2026-12-02：5.15.223 一般版，同樣缺補丁 ③ ③ 2026-12-03：5.15.223 精簡版（見 README）含三個補丁，`5.15.223-m21-android13-8-g59414d894462`，Image SHA-256 `1cec130b…4b43b867`，boot.img SHA-256 `335c5682…9cd8153d`（APatch 修補前），寫入 `boot_a` 後播放/暫停按一次就動作 ④ 2026-12-04：5.15.223 一般版含三個補丁，同一個 release 字串，Image SHA-256 `ae2da14f…da6d7079`，boot.img SHA-256 `999cb249…cbf914d5`（APatch 修補前），搭配原廠 vendor_boot、vendor_dlkm、system_dlkm、vbmeta。先 `fastboot boot` 驗證：310 個模組全部載入，Wi-Fi、藍牙、充電、音訊正常，播放/暫停按一次就動作，FiiO Music 播放 DSD64/128/256 正常；APatch 修補後寫入 `boot_a`，重開機 35 秒進入桌面，root 正常。開機時的 6 個 WARNING 都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`） ⑤ 2026-12-05：精簡版內建 KernelSU v3.3.1（補丁 ①–④，`5.15.223-m21-android13-8-ga4e29632d82b`），boot.img SHA-256 `43028e8a…3b3c3737`，只寫入 `boot_a`（其他分區沿用重建模組）。開機 WARNING 0 個，310 個模組載入；安裝 KernelSU Manager 後 `su` 取得 root。同日再換上第二輪精簡的版本（boot.img SHA-256 `19d2460b…`，見 README「精簡版」）：結果相同，Wi-Fi、藍牙、USB、充電、音訊、按鍵與觸控正常 |
 
 ---
 
@@ -526,7 +526,7 @@ fastboot reboot
 
 ### 9.3 kernel 相關
 
-- **GKI 生命週期**：資料來源未獨立驗證。android13-5.15 的 GKI release 持續到 2026 年，5.15 LTS 本體的 EOL 是 2026-12-31。本機確認到的最新月更是 `android13-5.15-2026-12` 分支（5.15.223），以分支而不是 tag 發布。
+- **GKI 生命週期**：kernel.org 的 5.15 LTS 已在 5.15.227（2026-12-01）結束（2026-12-05 查 kernel.org 的 releases.json）。android13-5.15 的 GKI 之後還會維護多久，資料來源未獨立驗證。本機確認到的最新 release 是 `android13-5.15-2026-12` 分支（5.15.223），以分支而不是 tag 發布；2026 年大約每季一個。`scripts/check-upstream.sh` 會檢查有沒有更新的版本。
 - **FiiO 沒有公開 M21 的 kernel 原始碼**。但原廠模組的授權都標示為 GPL v2 或 GPL（`modinfo` 可查證），依 GPL 可以向 FiiO 索取原始碼。
 
 ### 9.4 社群資源

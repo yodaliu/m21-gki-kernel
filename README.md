@@ -19,6 +19,8 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13)
 | `scripts/prepare-stock-modules.sh` | 從原廠韌體取出 vendor_boot、vendor_dlkm、system_dlkm 的模組 |
 | `scripts/verify-all-modules.py` | 離線驗證全部原廠模組的相容性（CRC、未解析、重複導出、命名空間、載入順序） |
 | `scripts/test_verify_all_modules.py` | `verify-all-modules.py` 的單元測試（`cd scripts && python3 -m unittest test_verify_all_modules`，共 94 項） |
+| `.github/workflows/build.yml` | GitHub Actions：自動建置四種組合並做 KMI 比對（見「建置」） |
+| `scripts/check-upstream.sh` | 檢查 ACK 和 KernelSU 有沒有比 `UPSTREAM` 更新的版本（`.github/workflows/upstream-check.yml` 每週執行） |
 | `scripts/update-upstream.sh` | 把補丁搬到新的上游 tag 或 commit 上，並更新 `UPSTREAM`、`patches/` 和 config |
 
 ## 需求
@@ -44,6 +46,8 @@ scripts/pack.sh                      # 產生 dist/M21-boot-<release>.img
 
 路徑可以用環境變數覆寫：`SRC`、`OUT`、`CLANG`、`DIST`、`FW`、`MKBOOTIMG_DIR`、`AVBTOOL`。
 
+每次 push 或 pull request（只改文件時除外），GitHub Actions 會用同一個 `scripts/build.sh` 建置一般版、精簡版，以及兩者各自內建 KernelSU 的版本，共四個 job，各自做 KMI 比對並用 `scripts/pack.sh` 打包。Image、boot.img、`vmlinux.symvers` 和建置日誌放在該次執行的 Artifacts（保留 14 天）。CI 只用公開的 ACK 原始碼、AOSP clang 和打包工具，不需要原廠韌體，所以不做原廠模組的離線驗證。版本字串裡的 commit 編號會和本機建置不同。也可以在 Actions 頁面用 “Run workflow” 手動執行。
+
 ## 開機與寫入
 
 先暫啟，確認正常後再寫入。寫入前務必用 root 備份目前的 boot 分區，詳細步驟見指南第 7 節。
@@ -57,10 +61,12 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 
 ## 跟進上游
 
-建議跟每月的 release 分支，例如 `android13-5.15-2027-01`（2026-12 的更新是以分支 `android13-5.15-2026-12` 發布，沒有對應的 tag）：
+建議跟 release 分支（2026 年是每季一個：`android13-5.15-2026-03`、`-06`、`-09`、`-12`，都沒有對應的 tag）。`scripts/check-upstream.sh` 會列出比 `UPSTREAM_REF` 新的 release 分支、目前分支上的新 commit，以及 KernelSU 的新 tag，有更新時 exit 1；`.github/workflows/upstream-check.yml` 每週一自動執行它，有更新時該次執行失敗，GitHub 會寄信通知 repo 擁有者（排程只在預設分支執行，repo 60 天沒有活動時 GitHub 會暫停排程）。kernel.org 的 5.15 LTS 已在 5.15.227（2026-12-01）結束；ACK 之後會自行合併與維護，不要自己把 LTS 版本合進來，以免改變 KMI。
+
+例如出現 `android13-5.15-2027-03` 時：
 
 ```bash
-scripts/update-upstream.sh android13-5.15-2027-01
+scripts/update-upstream.sh android13-5.15-2027-03
 #   exit 0：完成；exit 2：config 有變動，請檢查 config/m21.config.new；exit 1：補丁衝突或 KMI generation 改變
 scripts/build.sh                     # KMI 比對必須通過（crc_diff=0、ns_diff=0、removed=0）
 sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/out-m21/vmlinux.symvers
@@ -88,8 +94,9 @@ vendor-modules 分支那邊，依 fragment 的變動重新產生 `vendor/bengal-
 `VARIANT=slim scripts/build.sh` 會在 `m21.config` 上再套用 `config/m21-slim.fragment`：
 
 - 關閉 M21 用不到的功能：HiSilicon／Allwinner 平台、KVM 與 virtio／vhost／vsock、TIPC、IEEE 802.15.4／6LoWPAN、CAN、WireGuard、NFC、`IKHEADERS`、`DEBUG_INFO_BTF`。`Image` 從 46.4 MB 降到 36.4 MB。
+- 第二輪（2026-12-05）再關閉 M21 沒有的硬體：其他 SoC 的 PCIe／UART、ARM 參考平台的 PL011／PL030／PL031／SCPI、PCI 版的 UFS／DWC3／EHCI、PS/2 鍵盤、USB 網卡與攝影機、紅外線接收、特殊 HID 裝置（Nintendo、Steam、Wiimote、Wacom 等）、Broadcom 藍牙。`Image` 再降到 35.4 MB。這一輪不改變任何 CRC（`crc_diff=0`），少掉的 108 個導出符號沒有模組使用，所以已重建的模組不必重編。Android 13 FCM（level 7）要求的 `HID_PLAYSTATION`、`HID_SONY`、`INPUT_JOYSTICK`、`JOYSTICK_XPAD` 保留。
 - 開機即啟用 Multi-Gen LRU（`CONFIG_LRU_GEN_ENABLED=y`）。
-- 刻意保留：KASAN、KPROBES、KFENCE（模組會匯入它們的符號），以及 Android 13 FCM 要求的 L2TP、PPPOL2TP、PPTP。
+- 刻意保留：KASAN、KPROBES、KFENCE（模組會匯入它們的符號），以及 Android 13 FCM 要求的 L2TP、PPPOL2TP、PPTP。要再關閉選項時，先對照原廠 system 分區 `/system/etc/vintf/compatibility_matrix.7.xml` 裡 5.15 的 kernel 需求，並確認少掉的導出符號沒有模組使用。
 
 **原廠模組無法載入精簡版。** 關閉 `DEBUG_INFO_BTF` 會改變 `struct module`，約 9,800 個 KMI 符號的 CRC 隨之改變。vendor_boot、vendor_dlkm、system_dlkm 的模組必須用同樣的選項全部重建（`vendor-modules` 分支，`SLIM=1 scripts/build-vendor-modules.sh`），並寫入對應的 vbmeta。只寫入 boot.img 會開不了機。
 
@@ -98,7 +105,7 @@ VARIANT=slim scripts/build.sh        # 輸出到 ~/out-m21-slim 與 dist-slim/�
 scripts/pack.sh ~/out-m21-slim/arch/arm64/boot/Image dist-slim/M21-boot-slim.img
 ```
 
-2026-12-03 在 M21 實測（5.15.223，含重建的全部模組）：310 個模組載入、無 BUG／Oops，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常，`MemTotal` 多出約 9.4 MB。
+2026-12-03 在 M21 實測（5.15.223，含重建的全部模組）：310 個模組載入、無 BUG／Oops，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常，`MemTotal` 多出約 9.4 MB。2026-12-05 第二輪（含 KernelSU，只換 boot）實測：310 個模組載入、開機 WARNING 0 個，Wi-Fi、藍牙、USB、充電、音訊、按鍵與觸控正常。
 
 ## 內建 KernelSU
 

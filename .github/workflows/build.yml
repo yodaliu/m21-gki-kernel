@@ -1,0 +1,103 @@
+# Build the kernel Image and boot.img for every variant and run the KMI check (scripts/build.sh).
+# Needs nothing from the FiiO firmware: the ACK source, clang and the AOSP packing tools are public.
+name: build
+
+on:
+  push:
+    paths-ignore: ['**.md', 'docs/**', 'vendor/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'vendor/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash   # -eo pipefail, so "build.sh | tee" fails when build.sh does
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.variant || 'regular' }}${{ matrix.ksu && '+ksu' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ['', slim]
+        ksu: ['', '1']
+    env:
+      VARIANT: ${{ matrix.variant }}
+      KSU: ${{ matrix.ksu }}
+      CLANG_PREBUILTS_COMMIT: 5538393cf30cb39da6d53730a9b85f36958230da
+      GIT_COMMITTER_NAME: m21-ci
+      GIT_COMMITTER_EMAIL: m21-ci@localhost
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Settings
+        run: |
+          # only what the steps below need: an exported LOCALVERSION would be appended to the release again
+          grep -E '^(UPSTREAM_URL|UPSTREAM_COMMIT|KSU_URL|KSU_TAG)=' UPSTREAM >> "$GITHUB_ENV"
+          echo "SFX=${VARIANT:+-$VARIANT}${KSU:+-ksu}" >> "$GITHUB_ENV"
+
+      - name: Host packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends bc bison flex libssl-dev libelf-dev dwarves cpio lz4 kmod
+
+      - name: Cache clang r450784e
+        id: clang
+        uses: actions/cache@v4
+        with:
+          path: ~/toolchains/clang-r450784e
+          key: clang-r450784e-${{ env.CLANG_PREBUILTS_COMMIT }}
+
+      - name: Download clang r450784e
+        if: steps.clang.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/toolchains/clang-r450784e
+          curl -fsSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/$CLANG_PREBUILTS_COMMIT/clang-r450784e.tar.gz" \
+            | tar xz -C ~/toolchains/clang-r450784e
+
+      - name: ACK source
+        run: |
+          git init -q ~/kernel-common
+          git -C ~/kernel-common fetch -q --depth 1 "$UPSTREAM_URL" "$UPSTREAM_COMMIT"
+          git -C ~/kernel-common checkout -q --detach FETCH_HEAD
+
+      - name: KernelSU source
+        if: matrix.ksu
+        run: |
+          git clone -q --filter=blob:none --no-checkout "$KSU_URL" ~/KernelSU
+          git -C ~/KernelSU -c advice.detachedHead=false checkout -q "$KSU_TAG"
+
+      - name: Packing tools
+        run: |
+          git clone -q --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg ~/tools/mkbootimg
+          curl -fsSL 'https://android.googlesource.com/platform/external/avb/+/refs/heads/main/avbtool.py?format=TEXT' \
+            | base64 -d > ~/tools/avbtool.py
+
+      - name: Build and KMI check
+        run: scripts/build.sh | tee build-summary.txt
+
+      - name: Pack boot.img
+        run: scripts/pack.sh "dist$SFX/Image" | tee -a build-summary.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo "### ${VARIANT:-regular}${KSU:++ksu}"; echo '```'; cat build-summary.txt 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m21-${{ matrix.variant || 'regular' }}${{ matrix.ksu && '-ksu' || '' }}
+          path: |
+            dist${{ env.SFX }}/
+          if-no-files-found: ignore
+          retention-days: 14
