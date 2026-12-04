@@ -9,7 +9,7 @@ The kernel can directly replace the stock boot partition. For complete build ins
 | Path | Description |
 |---|---|
 | `UPSTREAM` | Upstream URL, branch, commit, version, KMI generation, and `LOCALVERSION` |
-| `patches/` | Patches applied to the upstream commit (`git format-patch` format) |
+| `patches/` | Patches applied to the upstream commit (`git format-patch` format; 0004 is the optional KernelSU hook, see "Built-in KernelSU") |
 | `config/m21.config` | Complete kernel config: the stock config with `CONFIG_I2C_GPIO=y` added and `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled |
 | `config/m21-slim.fragment` | Optional slim settings applied on top of `m21.config` (see "Slim variant") |
 | `kmi/vmlinux.symvers` | KMI reference: every build is compared against it; neither CRCs nor namespaces may change |
@@ -100,6 +100,22 @@ scripts/pack.sh ~/out-m21-slim/arch/arm64/boot/Image dist-slim/M21-boot-slim.img
 ```
 
 Tested on the M21 on 2026-12-03 (5.15.223 with all modules rebuilt): 310 modules loaded, no BUG/Oops; Wi-Fi, Bluetooth, USB, audio, touch and the media keys work, and `MemTotal` grows by about 9.4 MB.
+
+## Built-in KernelSU
+
+`KSU=1 scripts/build.sh` builds [KernelSU](https://kernelsu.org) into the kernel, so boot.img no longer needs patching with APatch. The KernelSU version is pinned by `KSU_TAG`/`KSU_COMMIT` in `UPSTREAM` (currently v3.3.1). Patch 0004 reads KernelSU's Kconfig only when `drivers/kernelsu` exists; `build.sh` creates that link with `KSU=1` and removes it otherwise, so builds without KernelSU are unaffected. KernelSU uses kprobes only and changes no exported symbol: the KMI check still gives `crc_diff=0`, and it combines with `VARIANT=slim`.
+
+```bash
+git clone --filter=blob:none https://github.com/tiann/KernelSU.git ~/KernelSU   # not --depth: the version is the commit count
+git -C ~/KernelSU checkout v3.3.1
+KSU=1 scripts/build.sh                     # output in ~/out-m21-ksu and dist-ksu/
+VARIANT=slim KSU=1 scripts/build.sh        # slim: ~/out-m21-slim-ksu and dist-slim-ksu/
+scripts/pack.sh dist-ksu/Image
+```
+
+After flashing boot, install the KernelSU Manager of the same version (`KernelSU_v3.3.1_32680-release.apk` from the GitHub release) and grant root to apps in it. The kernel carries the signature hash of the official Manager and accepts only that app. If you used APatch before, `/data/adb/ap` and `/data/adb/apd` stay on the device; they do not affect KernelSU.
+
+Tested on the M21 on 2026-12-05 (slim + KernelSU, with all modules rebuilt, only boot replaced): 0 boot WARNINGs, 310 modules loaded; KernelSU version 32680, the Manager is recognized, and `su` gives `uid=0` (`u:r:ksu:s0`).
 
 ## License
 
