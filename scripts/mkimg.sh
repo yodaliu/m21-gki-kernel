@@ -1,43 +1,52 @@
 #!/bin/bash
-# Pack the partition images for main's slim kernel (VARIANT=slim scripts/build.sh), whose KMI CRCs differ
-# from stock so every module must be the rebuilt one (SLIM=1 scripts/build-vendor-modules.sh):
-#   vendor_dlkm, system_dlkm  stock ext4 tree, every .ko replaced by its rebuilt copy (debug info stripped),
-#                             stock SELinux labels, UUID, hash seed, size and inode count; AVB hashtree footer
+# Pack partition images that carry the rebuilt vendor modules (scripts/build-vendor-modules.sh):
+#   vendor_dlkm (SLIM=1: and system_dlkm)  stock ext4 tree, every .ko replaced by its rebuilt copy (debug info
+#                             stripped), stock SELinux labels, UUID, hash seed, size and inode count; AVB hashtree
 #   vendor_boot               stock image with the .ko files in its ramdisk replaced; AVB hash footer
-#   vbmeta                    stock vbmeta with the three descriptors above replaced (signature goes stale:
+#   vbmeta                    stock vbmeta with the descriptors above replaced (signature goes stale:
 #                             accepted on an unlocked bootloader only)
-#   boot                      boot.img from the slim Image (scripts/pack.sh)
+#   SLIM=1: boot              boot.img from the slim Image (scripts/pack.sh)
+# Default: for main's regular kernel, whose KMI matches stock. Only the vendor modules change; boot is the one
+# from main's scripts/build.sh + pack.sh, and system_dlkm (GKI zram, zsmalloc) stays stock.
+# SLIM=1: for main's slim kernel (VARIANT=slim scripts/build.sh), whose KMI CRCs differ from stock, so every
+# module must be the rebuilt one (SLIM=1 scripts/build-vendor-modules.sh), the GKI ones in system_dlkm included.
 # Every layout value (sizes, salts, UUIDs, props, mkbootimg arguments) is read from the stock images at run time;
 # nothing from the firmware is kept in the repo. mmrm_test_module (no source) stays the stock file; it is
 # blocklisted and never loads. Nothing is flashed.
 #
-# Usage: scripts/mkimg-slim.sh
+# Usage: [SLIM=1] scripts/mkimg.sh
 # Environment (optional):
 #   FW             stock firmware (extracted/*.img, vb/vbmeta.img)   default: $HOME/m21-fw
-#   VDIST          rebuilt vendor modules (SLIM=1)                  default: $HOME/m21-vendor/dist-slim
-#   KOUT           main's slim kernel build output                  default: $HOME/out-m21-slim
-#   OUT            output directory                                 default: $HOME/m21-vendor/images-slim
+#   VDIST          rebuilt vendor modules                           default: $HOME/m21-vendor/dist (SLIM=1: dist-slim)
+#   KOUT           SLIM=1 only: main's slim kernel build output     default: $HOME/out-m21-slim
+#   OUT            output directory                                 default: $HOME/m21-vendor/images (SLIM=1: images-slim)
 #   AVBTOOL, MKBOOTIMG_DIR, CLANG                                   defaults: ~/tools/avbtool.py, ~/tools/mkbootimg,
 #                                                                   ~/toolchains/clang-r450784e
 # Needs debugfs, mke2fs, e2fsck, dumpe2fs (e2fsprogs), fakeroot, lz4, python3.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-FW=${FW:-$HOME/m21-fw}; VDIST=${VDIST:-$HOME/m21-vendor/dist-slim}; KOUT=${KOUT:-$HOME/out-m21-slim}
-OUT=${OUT:-$HOME/m21-vendor/images-slim}
+SLIM=${SLIM:-}; SFX=${SLIM:+-slim}
+FW=${FW:-$HOME/m21-fw}; VDIST=${VDIST:-$HOME/m21-vendor/dist$SFX}; KOUT=${KOUT:-$HOME/out-m21-slim}
+OUT=${OUT:-$HOME/m21-vendor/images$SFX}
 AVBTOOL=${AVBTOOL:-$HOME/tools/avbtool.py}; MKBOOTIMG_DIR=${MKBOOTIMG_DIR:-$HOME/tools/mkbootimg}
 CLANG=${CLANG:-$HOME/toolchains/clang-r450784e}
 E2=/usr/sbin; [ -x $E2/debugfs ] || E2=$(dirname "$(command -v debugfs)")
 die() { echo "ERROR: $*" >&2; exit 1; }
 avb() { python3 "$AVBTOOL" "$@"; }
 for f in $FW/extracted/{vendor_dlkm,system_dlkm,vendor_boot}.img $FW/vb/vbmeta.img "$AVBTOOL" \
-         "$MKBOOTIMG_DIR/mkbootimg.py" "$KOUT/arch/arm64/boot/Image"; do [ -f "$f" ] || die "missing $f"; done
-[ -n "$(ls "$VDIST"/*.ko 2>/dev/null)" ] || die "no modules in $VDIST (run SLIM=1 scripts/build-vendor-modules.sh)"
-GKI=("$KOUT/drivers/block/zram/zram.ko" "$KOUT/mm/zsmalloc.ko")
-for f in "${GKI[@]}"; do [ -f "$f" ] || die "missing $f (make -C <ACK> O=$KOUT ARCH=arm64 LLVM=1 modules)"; done
+         "$MKBOOTIMG_DIR/mkbootimg.py" ${SLIM:+"$KOUT/arch/arm64/boot/Image"}; do
+  [ -f "$f" ] || die "missing $f"; done
+[ -n "$(ls "$VDIST"/*.ko 2>/dev/null)" ] || die "no modules in $VDIST (run ${SLIM:+SLIM=1 }scripts/build-vendor-modules.sh)"
+GKI=(); PARTS=(vendor_dlkm vendor_boot); IMGS=(vendor_dlkm vendor_boot vbmeta)
+if [ -n "$SLIM" ]; then
+  GKI=("$KOUT/drivers/block/zram/zram.ko" "$KOUT/mm/zsmalloc.ko")
+  for f in "${GKI[@]}"; do [ -f "$f" ] || die "missing $f (make -C <ACK> O=$KOUT ARCH=arm64 LLVM=1 modules)"; done
+  PARTS+=(system_dlkm); IMGS+=(system_dlkm boot-slim)
+fi
 
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/strip"
-for f in "$VDIST"/*.ko "${GKI[@]}"; do "$CLANG/bin/llvm-strip" --strip-debug -o "$W/strip/$(basename "$f")" "$f"; done
+for f in "$VDIST"/*.ko ${GKI[@]+"${GKI[@]}"}; do "$CLANG/bin/llvm-strip" --strip-debug -o "$W/strip/$(basename "$f")" "$f"; done
 echo "stripped modules: $(ls "$W/strip" | wc -l)"
 
 # value of "<key>:" in `avbtool info_image` (first match)
@@ -97,7 +106,7 @@ mkext4() {
   cp "$n.img" "$W/"; cd "$W"
 }
 mkext4 vendor_dlkm
-mkext4 system_dlkm
+[ -z "$SLIM" ] || mkext4 system_dlkm
 
 ## vendor_boot: same mkbootimg arguments as stock, ramdisk .ko files replaced
 VB=$FW/extracted/vendor_boot.img
@@ -116,17 +125,22 @@ fix_release "$W/vendor_boot.img" "$VB"
 python3 "$MKBOOTIMG_DIR/unpack_bootimg.py" --boot_img "$W/vendor_boot.img" --out "$W/chk_vb" >/dev/null
 lz4 -dc "$W/chk_vb/vendor_ramdisk00" | cmp -s - "$W/new.cpio" || die "vendor_boot ramdisk check failed"
 
-## vbmeta: stock, with the three descriptors replaced
+## vbmeta: stock, with the descriptors of the rebuilt partitions replaced
 python3 "$HERE/scripts/patch-vbmeta.py" "$AVBTOOL" "$FW/vb/vbmeta.img" "$W/vbmeta.img" \
-  "$W/vendor_dlkm.img" "$W/vendor_boot.img" "$W/system_dlkm.img"
-for p in vendor_dlkm vendor_boot system_dlkm; do
+  $(printf "$W/%s.img " "${PARTS[@]}")
+for p in "${PARTS[@]}"; do
   avb verify_image --image "$W/$p.img" >/dev/null || die "$p: avbtool verify_image failed"
 done
 
-## boot.img from the slim Image
-bash "$HERE/scripts/pack.sh" "$KOUT/arch/arm64/boot/Image" "$W/boot-slim.img" >/dev/null
+## SLIM=1: boot.img from the slim Image
+[ -z "$SLIM" ] || bash "$HERE/scripts/pack.sh" "$KOUT/arch/arm64/boot/Image" "$W/boot-slim.img" >/dev/null
 
 mkdir -p "$OUT"
-cp "$W"/{vendor_dlkm,system_dlkm,vendor_boot,vbmeta,boot-slim}.img "$OUT/"
-cd "$OUT"; ls -l {vendor_dlkm,system_dlkm,vendor_boot,vbmeta,boot-slim}.img
-echo "flash in fastbootd (adb reboot fastboot): boot_<slot>, vendor_boot_<slot>, vendor_dlkm, system_dlkm, vbmeta_<slot>"
+for i in "${IMGS[@]}"; do cp "$W/$i.img" "$OUT/"; done
+cd "$OUT"; ls -l $(printf '%s.img ' "${IMGS[@]}")
+if [ -n "$SLIM" ]; then
+  echo "flash in fastbootd (adb reboot fastboot): boot_<slot>, vendor_boot_<slot>, vendor_dlkm, system_dlkm, vbmeta_<slot>"
+else
+  echo "flash vendor_dlkm in fastbootd (adb reboot fastboot), vendor_boot_<slot> and vbmeta_<slot>;" \
+       "system_dlkm and boot stay as they are (stock system_dlkm, boot from main)"
+fi

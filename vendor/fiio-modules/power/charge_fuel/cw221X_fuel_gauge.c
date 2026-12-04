@@ -774,9 +774,9 @@ static ssize_t cw_batt_soh_show(struct device *dev, struct device_attribute *att
 }
 
 static const struct device_attribute g_cw221x_attributes[] = {
-	__ATTR(cw_batt_id, 0644, cw_batt_id_show, NULL),
-	__ATTR(cw_batt_capacity, 0644, cw_batt_capacity_show, NULL),
-	__ATTR(cw_batt_soh, 0644, cw_batt_soh_show, NULL),
+	__ATTR(cw_batt_id, 0444, cw_batt_id_show, NULL),
+	__ATTR(cw_batt_capacity, 0444, cw_batt_capacity_show, NULL),
+	__ATTR(cw_batt_soh, 0444, cw_batt_soh_show, NULL),
 };
 
 static struct fuel_gauge_data cw2217_fuel_gauge_ops = {

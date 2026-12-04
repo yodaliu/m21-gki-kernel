@@ -101,6 +101,12 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 
 **已修正（`236abe0`）**：`get_vaild_tp_name()`、`is_gesture_wakeup()` 和三個 sysfs 屬性每次都用 `ts_core_get_vaild_tp()` 查目前有效的觸控驅動；`is_gesture_wakeup()` 也會檢查 `get_gesture_enable` 是否存在。
 
+## 12. cw221X 的唯讀屬性宣告成可寫
+
+**開機即有**：`cw221X_fuel_gauge` 的 `cw_batt_id`、`cw_batt_capacity`、`cw_batt_soh` 用 `__ATTR(…, 0644, …_show, NULL)` 宣告，有寫入權限卻沒有 `store`。`fiio_attr` 建立檔案時，`device_create_file()` 對每個屬性各印一次 WARNING（每次開機 3 個，重新 bind `fiio_attr` 時也會再出現）。
+
+**已修正**：三個屬性改成 `0444`。修正後讀取的值不變。
+
 ## 修正後的上機實測
 
 修正版（`236abe0`）寫入 M21 測試：
@@ -118,7 +124,29 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 
 4.4mm 平衡耳機播放 FiiO Music 的 FLAC（24-bit／96 kHz）正常，DAC 以 96 kHz 輸出；插入時 log 印出 `headset is bal 4.4mm, , valid is balance`，第 9 項修正後字串正確。用 Google Files 播 24-bit／192 kHz 的 FLAC 時，AudioFlinger 以 192 kHz（float）輸出，DAC 也是 192 kHz。
 
-重新 bind `fiio_attr` 時，cw221X 那三個屬性會再出現同樣的 WARNING（原廠的屬性定義問題，不影響功能）。fusb302 等會被其他模組快取指標的模組（第 2 項）沒有測試。
+重新 bind `fiio_attr` 時，cw221X 那三個屬性會再出現同樣的 WARNING（原廠的屬性定義問題，不影響功能；第 12 項已修正）。fusb302 等會被其他模組快取指標的模組（第 2 項）沒有測試。
+
+## 開機 WARNING 全部消除（2026-12-04）
+
+main 的一般版 kernel 5.15.223（`5.15.223-m21-android13-8-g59414d894462`）搭配原廠模組開機時有 6 個 WARNING：
+
+| WARNING | 模組 | 處理 |
+|---|---|---|
+| `Unbalanced enable for IRQ` | goodix_gt9xx_ts | 第 4 項（`236abe0`） |
+| `device_create_file` ×3 | fiio_underlay_modules（cw221X 的屬性） | 第 12 項 |
+| `device_links_driver_bound` | msm_kgsl | `patches/vendor/qcom/opensource/graphics-kernel/0003` |
+| `must wait for perf domains to be created` | sched_walt | `patches/kernel_platform/msm-kernel/0018` |
+
+後兩個是 Qualcomm 模組的問題：
+
+- **msm_kgsl**：`iommu_probe_user_context()` 在 GPU probe 期間，用受管理的 device link 把 GPU 連到 `gfx3d_user` context bank 裝置。這個裝置永遠沒有驅動綁定，連結一直停在 dormant，GPU 驅動綁定時 `device_links_driver_bound()` 就觸發 `WARN_ON`。這個連結只是為了排定系統休眠的順序，stateless 連結也能做到，所以改成 stateless，並在 `kgsl_iommu_close()` 和 probe 的錯誤路徑移除。
+- **sched_walt**：`rebuild_sd_workfn()` 會一直重新排程自己，直到每顆 CPU 都有 energy model 的 perf domain。在 M21 上，建立 perf domain 的 cpufreq 驅動常常比較晚 probe，所以有些開機會印出 WARNING。等待本來就是設計好的流程，因此拿掉 `WARN_ONCE`。原廠模組的這個 WARNING 不是每次開機都出現。
+
+用 `scripts/build-vendor-modules.sh` 重建一般版模組，再用 `scripts/mkimg.sh` 打包，把 vendor_dlkm、vendor_boot、vbmeta 寫入 M21；system_dlkm 維持原廠，boot 是 main 的一般版經 APatch 修補。結果：
+
+- 開機 WARNING 0 個，沒有 BUG/Oops、Unknown symbol 或版本不符；310 個模組載入。
+- kgsl 對 `gfx3d_user` 的 device link 狀態為 `not tracked`（stateless）；cw221X 三個屬性為 `-r--r--r--`，讀取正常。
+- Wi-Fi、藍牙、充電、音訊、播放/暫停鍵、觸控、FiiO Music 播放 DSD、關螢幕後喚醒都正常，root 正常。
 
 ## 在執行中替換的實測結果
 

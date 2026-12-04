@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 12:00:00 +0800
+Subject: [PATCH] sched: walt: do not warn while waiting for perf domains
+
+rebuild_sd_workfn() runs from the module init and requeues itself until
+every CPU has an energy-model perf domain.  On the M21 the cpufreq
+driver that creates them often probes later, so the first run finds
+none and prints a WARNING with a backtrace on such boots.  Waiting is
+the designed behaviour (the work is simply requeued), so drop the
+WARN_ONCE.
+
+---
+diff --git a/kernel/sched/walt/walt.c b/kernel/sched/walt/walt.c
+--- a/kernel/sched/walt/walt.c
++++ b/kernel/sched/walt/walt.c
+@@ -4533,7 +4533,6 @@
+ 		if (cpu_dev->em_pd)
+ 			continue;
+ 
+-		WARN_ONCE(true, "must wait for perf domains to be created");
+ 		schedule_work(&rebuild_sd_work);
+ 
+ 		/* do not rebuild domains yet, and do not complete this action */

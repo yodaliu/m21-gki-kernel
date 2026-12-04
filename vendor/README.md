@@ -253,11 +253,13 @@ SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-s
 - system_dlkm 的 `zram.ko`、`zsmalloc.ko` 是 GKI 模組，要從 main 的精簡版建置取得（`make … O=~/out-m21-slim modules`）。
 - `mmrm_test_module` 沒有原始碼，無法重建；它本來就被封鎖，不影響開機。
 - 換入後用 `verify-all-modules.py` 對精簡版的 `vmlinux.symvers` 驗證。
-- `scripts/mkimg-slim.sh` 打包五個映像到 `~/m21-vendor/images-slim`：
+- `SLIM=1 scripts/mkimg.sh` 打包五個映像到 `~/m21-vendor/images-slim`：
   - vendor_dlkm、system_dlkm、vendor_boot：原廠內容，模組換成重建版並 strip debug info。
   - vbmeta：原廠 vbmeta，換掉上面三個分區的描述子。簽章因此失效，只有已解鎖的 bootloader 會接受。
   - boot：由精簡版 Image 打包。
 
   大小、salt、UUID、SELinux 標籤和 mkbootimg 參數都在執行時從原廠映像讀取，repo 裡不放韌體內容。這個腳本不會寫入裝置；五個映像要在 fastbootd（`adb reboot fastboot`）一起寫入。
+
+  不加 `SLIM=1` 時，`scripts/mkimg.sh` 為一般版 kernel 打包 `~/m21-vendor/dist` 的模組，只輸出 vendor_dlkm、vendor_boot、vbmeta 到 `~/m21-vendor/images`。system_dlkm 和 boot 維持原狀（原廠 system_dlkm、main 的 boot），用來換上修正過的模組（見 [BUGS.md](BUGS.md)）。
 
 2026-12-03 在 M21 實測：除了 `mmrm_test_module`，CRC 驗證 0 錯誤；310 個模組載入，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常。

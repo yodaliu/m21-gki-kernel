@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 12:00:00 +0800
+Subject: [PATCH] msm: kgsl: use a stateless device link to the user context bank
+
+iommu_probe_user_context() links the gpu device (consumer) to the
+gfx3d_user context bank device (supplier) with a managed link, from
+within the gpu probe.  No driver ever binds the context bank device, so
+the link never leaves the dormant state and device_links_driver_bound()
+hits WARN_ON(link->status != DL_STATE_CONSUMER_PROBE) when the gpu
+driver binds, on every boot.
+
+The link only exists to order system suspend, which a stateless link
+does too.  Make it stateless and remove it where the context is
+detached: in kgsl_iommu_close() and on the probe error path.
+
+---
+diff --git a/kgsl_iommu.c b/kgsl_iommu.c
+--- a/kgsl_iommu.c
++++ b/kgsl_iommu.c
+@@ -1464,6 +1464,9 @@
+ 	kgsl_iommu_set_ttbr0(&iommu->user_context, mmu, NULL);
+ 
+ 	/* Next, detach the context banks */
++	if (iommu->user_context.pdev)
++		device_link_remove(&KGSL_MMU_DEVICE(mmu)->pdev->dev,
++				   &iommu->user_context.pdev->dev);
+ 	kgsl_iommu_detach_context(&iommu->user_context);
+ 	kgsl_iommu_detach_context(&iommu->lpac_context);
+ 	kgsl_iommu_detach_context(&iommu->secure_context);
+@@ -2204,9 +2207,14 @@
+ 	 * we should create a device_link between kgsl iommu device and gpu
+ 	 * device to maintain a correct suspend order between smmu device and
+ 	 * gpu device.
++	 *
++	 * No driver ever binds the context bank device, so a managed link
++	 * would stay dormant and warn when the gpu driver binds.  A
++	 * stateless link orders suspend just as well; it is removed in
++	 * kgsl_iommu_close() and on the error path below.
+ 	 */
+ 	if (!device_link_add(&device->pdev->dev, &iommu->user_context.pdev->dev,
+-				DL_FLAG_AUTOREMOVE_CONSUMER))
++				DL_FLAG_STATELESS))
+ 		dev_err(&iommu->user_context.pdev->dev,
+ 				"Unable to create device link to gpu device\n");
+ 
+@@ -2251,6 +2259,7 @@
+ err:
+ 	kgsl_mmu_putpagetable(mmu->defaultpagetable);
+ 	mmu->defaultpagetable = NULL;
++	device_link_remove(&device->pdev->dev, &iommu->user_context.pdev->dev);
+ 	kgsl_iommu_detach_context(&iommu->user_context);
+ 
+ 	return ret;

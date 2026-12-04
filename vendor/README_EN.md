@@ -219,11 +219,13 @@ SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-
 - `zram.ko` and `zsmalloc.ko` in system_dlkm are GKI modules; take them from main's slim build (`make … O=~/out-m21-slim modules`).
 - `mmrm_test_module` has no source and cannot be rebuilt; it is blocklisted, so booting is unaffected.
 - After swapping them in, verify with `verify-all-modules.py` against the slim `vmlinux.symvers`.
-- `scripts/mkimg-slim.sh` packs five images into `~/m21-vendor/images-slim`:
+- `SLIM=1 scripts/mkimg.sh` packs five images into `~/m21-vendor/images-slim`:
   - vendor_dlkm, system_dlkm, vendor_boot: stock content with the modules replaced by rebuilt copies stripped of debug info.
   - vbmeta: stock vbmeta with the descriptors of those three partitions replaced. This leaves the signature stale, so only an unlocked bootloader accepts it.
   - boot: packed from the slim Image.
 
   Sizes, salts, UUIDs, SELinux labels and mkbootimg arguments are read from the stock images at run time; no firmware content is kept in the repo. The script writes nothing to the device; flash all five images together in fastbootd (`adb reboot fastboot`).
+
+  Without `SLIM=1`, `scripts/mkimg.sh` packs the modules in `~/m21-vendor/dist` for the regular kernel and writes only vendor_dlkm, vendor_boot and vbmeta to `~/m21-vendor/images`. system_dlkm and boot stay as they are (stock system_dlkm, boot from main); use it to put the fixed modules on the device (see [BUGS_EN.md](BUGS_EN.md)).
 
 Tested on the M21 on 2026-12-03: CRC verification shows 0 errors apart from `mmrm_test_module`; 310 modules load, and Wi-Fi, Bluetooth, USB, audio, touch and the media keys work.

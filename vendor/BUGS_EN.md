@@ -101,6 +101,12 @@ Found while testing the fixes on the device: at load ts_core stores the touchscr
 
 **Fixed (`236abe0`)**: `get_vaild_tp_name()`, `is_gesture_wakeup()` and the three sysfs attributes look up the current driver with `ts_core_get_vaild_tp()` on every call; `is_gesture_wakeup()` also checks that `get_gesture_enable` is set.
 
+## 12. cw221X declares read-only attributes writable
+
+**Every boot**: `cw_batt_id`, `cw_batt_capacity` and `cw_batt_soh` in `cw221X_fuel_gauge` are declared `__ATTR(…, 0644, …_show, NULL)`: write permission but no `store`. When `fiio_attr` creates the files, `device_create_file()` prints a WARNING for each (3 per boot, and again whenever `fiio_attr` is bound).
+
+**Fixed**: the three attributes are `0444`. The values read are unchanged.
+
 ## Device test after the fixes
 
 The fixed modules (`236abe0`) written to an M21:
@@ -118,7 +124,29 @@ The fixed modules (`236abe0`) written to an M21:
 
 Playback through 4.4 mm balanced headphones (FLAC, 24-bit/96 kHz, in FiiO Music) works, with the DAC at 96 kHz; on plugging in, the log shows `headset is bal 4.4mm, , valid is balance`, the strings fixed by item 9. A 24-bit/192 kHz FLAC played in Google Files goes out of AudioFlinger at 192 kHz (float) and reaches the DAC at 192 kHz.
 
-Binding `fiio_attr` again repeats the WARNINGs for the three cw221X attributes (a stock attribute definition problem, harmless). Modules whose pointers other modules cache, such as fusb302 (item 2), were not tested.
+Binding `fiio_attr` again repeats the WARNINGs for the three cw221X attributes (a stock attribute definition problem, harmless; fixed by item 12). Modules whose pointers other modules cache, such as fusb302 (item 2), were not tested.
+
+## All boot WARNINGs removed (2026-12-04)
+
+main's regular kernel 5.15.223 (`5.15.223-m21-android13-8-g59414d894462`) with the stock modules boots with 6 WARNINGs:
+
+| WARNING | Module | Fix |
+|---|---|---|
+| `Unbalanced enable for IRQ` | goodix_gt9xx_ts | item 4 (`236abe0`) |
+| `device_create_file` ×3 | fiio_underlay_modules (cw221X attributes) | item 12 |
+| `device_links_driver_bound` | msm_kgsl | `patches/vendor/qcom/opensource/graphics-kernel/0003` |
+| `must wait for perf domains to be created` | sched_walt | `patches/kernel_platform/msm-kernel/0018` |
+
+The last two are in Qualcomm modules:
+
+- **msm_kgsl**: `iommu_probe_user_context()` links the GPU to the `gfx3d_user` context bank device with a managed device link, from within the GPU probe. No driver ever binds that device, so the link stays dormant and `device_links_driver_bound()` hits a `WARN_ON` when the GPU driver binds. The link only orders system suspend, which a stateless link does too; it is now stateless and removed in `kgsl_iommu_close()` and on the probe error path.
+- **sched_walt**: `rebuild_sd_workfn()` requeues itself until every CPU has an energy-model perf domain. On the M21 the cpufreq driver that creates them often probes later, so some boots print a WARNING. Waiting is the designed behaviour, so the `WARN_ONCE` is gone. With the stock module this WARNING does not appear on every boot.
+
+Rebuilt the regular modules with `scripts/build-vendor-modules.sh`, packed them with `scripts/mkimg.sh` and wrote vendor_dlkm, vendor_boot and vbmeta to the M21; system_dlkm stays stock, and boot is main's regular build patched by APatch. Results:
+
+- 0 boot WARNINGs; no BUG/Oops, unknown symbols or version mismatches; 310 modules load.
+- kgsl's device link to `gfx3d_user` shows `not tracked` (stateless); the three cw221X attributes are `-r--r--r--` and read normally.
+- Wi-Fi, Bluetooth, charging, audio, the play/pause key, touch, DSD playback in FiiO Music and waking after screen-off all work; root works.
 
 ## Runtime swap results
 
