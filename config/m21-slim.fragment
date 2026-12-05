@@ -26,5 +26,46 @@
 # Debug data
 # CONFIG_IKHEADERS is not set
 # CONFIG_DEBUG_INFO_BTF is not set
+# Round 2 (2026-12-05). Hardware the M21 does not have: other SoCs' PCIe/UART, ARM reference blocks, PS/2
+# CONFIG_PCIE_KIRIN is not set
+# CONFIG_SCSI_UFSHCD_PCI is not set
+# CONFIG_SCSI_UFS_DWC_TC_PLATFORM is not set
+# CONFIG_SERIAL_8250_PCI is not set
+# CONFIG_SERIAL_SAMSUNG is not set
+# CONFIG_SERIAL_SPRD is not set
+# CONFIG_SERIAL_AMBA_PL011 is not set
+# CONFIG_RTC_DRV_PL030 is not set
+# CONFIG_RTC_DRV_PL031 is not set
+# CONFIG_COMMON_CLK_SCPI is not set
+# CONFIG_USB_DWC3_HAPS is not set
+# CONFIG_USB_DWC3_OF_SIMPLE is not set
+# CONFIG_USB_EHCI_HCD is not set
+# CONFIG_USB_EHCI_PCI is not set
+# CONFIG_KEYBOARD_ATKBD is not set
+# CONFIG_PTP_1588_CLOCK_KVM is not set
+# USB Ethernet adapters, USB webcams, IR receivers
+# CONFIG_USB_NET_DRIVERS is not set
+# CONFIG_USB_VIDEO_CLASS is not set
+# CONFIG_USB_GSPCA is not set
+# CONFIG_MEDIA_USB_SUPPORT is not set
+# CONFIG_VIDEO_IR_I2C is not set
+# CONFIG_RC_DEVICES is not set
+# CONFIG_RC_DECODERS is not set
+# Specialty HID devices (FCM requires HID_GENERIC, HID_PLAYSTATION, HID_SONY, JOYSTICK_XPAD: kept)
+# CONFIG_HID_NINTENDO is not set
+# CONFIG_HID_STEAM is not set
+# CONFIG_HID_WIIMOTE is not set
+# CONFIG_HID_PICOLCD is not set
+# CONFIG_HID_ROCCAT is not set
+# CONFIG_HID_PRODIKEYS is not set
+# CONFIG_HID_UCLOGIC is not set
+# CONFIG_HID_WACOM is not set
+# CONFIG_HID_ELECOM is not set
+# CONFIG_HID_PLANTRONICS is not set
+# Bluetooth chips the M21 does not have (its Bluetooth is Qualcomm)
+# CONFIG_BT_HCIBTSDIO is not set
+# CONFIG_BT_HCIUART_BCM is not set
+# CONFIG_BT_HCIUART_LL is not set
+# CONFIG_BT_BCM is not set
 # Multi-Gen LRU on at boot (the stock config builds it but leaves it off)
 CONFIG_LRU_GEN_ENABLED=y

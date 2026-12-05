@@ -248,7 +248,7 @@ main 的精簡版（`VARIANT=slim scripts/build.sh`，見 main 的 README）會�
 SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-slim
 ```
 
-- `SLIM=1` 會在 `bengal-m21.config` 之後再合併 `vendor/bengal-m21-slim.config`。這個檔案是產生出來的：main 一般版與精簡版 `.config` 的差異（93 個關閉的選項），加上 `CONFIG_LRU_GEN_ENABLED=y`。fragment 改了就要重新產生，指令寫在檔頭。
+- `SLIM=1` 會在 `bengal-m21.config` 之後再合併 `vendor/bengal-m21-slim.config`。這個檔案是產生出來的：main 一般版與精簡版 `.config` 的差異（150 個關閉的選項），加上 `CONFIG_LRU_GEN_ENABLED=y`。fragment 改了就要重新產生，指令寫在檔頭。main 第二輪精簡（2026-12-05）加進來的 57 個選項不改變任何 CRC，少掉的導出符號也沒有模組使用，所以之前重建的模組照樣能用；用 `olddefconfig` 確認過，套上新設定後沒有任何 `=m` 模組消失。
 - camera.ko 改用 `vendor/symvers/quectel-slim.symvers`：gpiolib-quectel 的兩個導出 CRC 隨 KMI 改變。
 - system_dlkm 的 `zram.ko`、`zsmalloc.ko` 是 GKI 模組，要從 main 的精簡版建置取得（`make … O=~/out-m21-slim modules`）。
 - `mmrm_test_module` 沒有原始碼，無法重建；它本來就被封鎖，不影響開機。
@@ -262,4 +262,4 @@ SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-s
 
   不加 `SLIM=1` 時，`scripts/mkimg.sh` 為一般版 kernel 打包 `~/m21-vendor/dist` 的模組，只輸出 vendor_dlkm、vendor_boot、vbmeta 到 `~/m21-vendor/images`。system_dlkm 和 boot 維持原狀（原廠 system_dlkm、main 的 boot），用來換上修正過的模組（見 [BUGS.md](BUGS.md)）。
 
-2026-12-03 在 M21 實測：除了 `mmrm_test_module`，CRC 驗證 0 錯誤；310 個模組載入，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常。2026-12-04 換上含 WARNING 修正（`1c4878d`）的版本重測：開機 WARNING 0 個，DSD 播放與關螢幕後喚醒也正常（見 [BUGS.md](BUGS.md)）。
+2026-12-03 在 M21 實測：除了 `mmrm_test_module`，CRC 驗證 0 錯誤；310 個模組載入，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常。2026-12-04 換上含 WARNING 修正（`1c4878d`）的版本重測：開機 WARNING 0 個，DSD 播放與關螢幕後喚醒也正常（見 [BUGS.md](BUGS.md)）。2026-12-05 只把 boot 換成第二輪精簡＋KernelSU 的 kernel，其他分區沿用這些模組：310 個模組載入、開機 WARNING 0 個，功能正常。

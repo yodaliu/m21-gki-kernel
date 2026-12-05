@@ -8,7 +8,7 @@ The kernel can directly replace the stock boot partition. For complete build ins
 
 | Path | Description |
 |---|---|
-| `UPSTREAM` | Upstream URL, branch, commit, version, KMI generation, and `LOCALVERSION` |
+| `UPSTREAM` | Upstream URL, branch, commit, version, KMI generation, `LOCALVERSION`, and the built-in KernelSU version |
 | `patches/` | Patches applied to the upstream commit (`git format-patch` format; 0004 is the optional KernelSU hook, see "Built-in KernelSU") |
 | `config/m21.config` | Complete kernel config: the stock config with `CONFIG_I2C_GPIO=y` added and `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled |
 | `config/m21-slim.fragment` | Optional slim settings applied on top of `m21.config` (see "Slim variant") |
@@ -19,6 +19,8 @@ The kernel can directly replace the stock boot partition. For complete build ins
 | `scripts/prepare-stock-modules.sh` | Extracts modules from vendor_boot, vendor_dlkm, and system_dlkm in the stock firmware |
 | `scripts/verify-all-modules.py` | Verifies compatibility of all stock modules offline (CRCs, unresolved symbols, duplicate exports, namespaces, and load order) |
 | `scripts/test_verify_all_modules.py` | Unit tests for `verify-all-modules.py` (`cd scripts && python3 -m unittest test_verify_all_modules`, 94 tests) |
+| `.github/workflows/build.yml` | GitHub Actions: builds the four combinations automatically and runs the KMI check (see "Build") |
+| `scripts/check-upstream.sh` | Checks whether ACK or KernelSU has a version newer than `UPSTREAM` (run weekly by `.github/workflows/upstream-check.yml`) |
 | `scripts/update-upstream.sh` | Rebases the patches onto a new upstream tag or commit and updates `UPSTREAM`, `patches/`, and the config |
 | `vendor/`, `scripts/{fetch,build,compare}-vendor-*` | Rebuilds the Qualcomm vendor modules (msm-kernel in-tree + techpacks) from public CodeLinaro sources and compares them with stock: 266 of 275 are identical; all 36 FiiO/Quectel private modules are also reconstructed from the stock binaries (see [vendor/README_EN.md](vendor/README_EN.md)) |
 
@@ -45,6 +47,8 @@ scripts/pack.sh                      # Generate dist/M21-boot-<release>.img
 
 Paths can be overridden using environment variables: `SRC`, `OUT`, `CLANG`, `DIST`, `FW`, `MKBOOTIMG_DIR`, and `AVBTOOL`.
 
+On every push or pull request (except ones that only change docs), GitHub Actions builds the regular and slim variants, each with and without built-in KernelSU, in four jobs with the same `scripts/build.sh`; each job runs the KMI check and packs with `scripts/pack.sh`. The Image, boot.img, `vmlinux.symvers` and build log are kept as the run's Artifacts for 14 days. CI uses only the public ACK source, AOSP clang and packing tools, not the stock firmware, so it does not run the offline verification of the stock modules. The commit ID in the release string differs from a local build. You can also start it by hand with "Run workflow" on the Actions page.
+
 ## Booting and Flashing
 
 Boot temporarily first, and flash only after confirming that everything works. Before flashing, always back up the current boot partition with root access; see Section 7 of the guide for detailed steps.
@@ -58,10 +62,12 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 
 ## Tracking Upstream
 
-Following the monthly release branches is recommended, for example `android13-5.15-2027-01` (the 2026-12 update was published as the branch `android13-5.15-2026-12`, with no matching tag):
+Following the release branches is recommended (in 2026 there was one per quarter: `android13-5.15-2026-03`, `-06`, `-09`, `-12`, none with a matching tag). `scripts/check-upstream.sh` lists release branches newer than `UPSTREAM_REF`, new commits on the current branch, and new KernelSU tags, and exits 1 when there is an update; `.github/workflows/upstream-check.yml` runs it every Monday, and a run with an update fails, so GitHub e-mails the repository owner (scheduled runs use the default branch only, and GitHub pauses them after 60 days without repository activity). The kernel.org 5.15 LTS ended with 5.15.227 (2026-12-01); ACK merges and maintains it from here on, so do not merge LTS releases yourself, as that can change the KMI.
+
+For example, when `android13-5.15-2027-03` appears:
 
 ```bash
-scripts/update-upstream.sh android13-5.15-2027-01
+scripts/update-upstream.sh android13-5.15-2027-03
 #   exit 0: done; exit 2: config changed, review config/m21.config.new; exit 1: patch conflict or KMI generation changed
 scripts/build.sh                     # The KMI comparison must pass (crc_diff=0, ns_diff=0, removed=0)
 sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/out-m21/vmlinux.symvers
@@ -89,8 +95,9 @@ On the vendor-modules branch, regenerate `vendor/bengal-m21-slim.config` for any
 `VARIANT=slim scripts/build.sh` applies `config/m21-slim.fragment` on top of `m21.config`:
 
 - Turns off features the M21 does not use: HiSilicon/Allwinner platforms, KVM and virtio/vhost/vsock, TIPC, IEEE 802.15.4/6LoWPAN, CAN, WireGuard, NFC, `IKHEADERS`, `DEBUG_INFO_BTF`. `Image` shrinks from 46.4 MB to 36.4 MB.
+- A second round (2026-12-05) turns off hardware the M21 does not have: other SoCs' PCIe/UART, the ARM reference PL011/PL030/PL031/SCPI, PCI UFS/DWC3/EHCI, the PS/2 keyboard, USB network adapters and webcams, IR receivers, specialty HID devices (Nintendo, Steam, Wiimote, Wacom and others) and Broadcom Bluetooth. `Image` shrinks further to 35.4 MB. This round changes no CRC (`crc_diff=0`) and no module uses the 108 exports it removes, so the rebuilt modules need no rebuild. `HID_PLAYSTATION`, `HID_SONY`, `INPUT_JOYSTICK` and `JOYSTICK_XPAD` stay, as the Android 13 FCM (level 7) requires them.
 - Enables Multi-Gen LRU at boot (`CONFIG_LRU_GEN_ENABLED=y`).
-- Kept on on purpose: KASAN, KPROBES, KFENCE (modules import their symbols), and L2TP, PPPOL2TP, PPTP, which the Android 13 FCM requires.
+- Kept on purpose: KASAN, KPROBES, KFENCE (modules import their symbols), and L2TP, PPPOL2TP, PPTP, which the Android 13 FCM requires. Before turning off more options, check the 5.15 kernel requirements in `/system/etc/vintf/compatibility_matrix.7.xml` of the stock system partition, and that no module uses the exports that disappear.
 
 **Stock modules do not load on the slim variant.** Turning off `DEBUG_INFO_BTF` changes `struct module`, and with it the CRCs of about 9,800 KMI symbols. All vendor_boot, vendor_dlkm and system_dlkm modules must be rebuilt with the same options (`vendor-modules` branch, `SLIM=1 scripts/build-vendor-modules.sh`) and flashed with a matching vbmeta. Flashing only boot.img will not boot.
 
@@ -99,7 +106,7 @@ VARIANT=slim scripts/build.sh        # outputs to ~/out-m21-slim and dist-slim/,
 scripts/pack.sh ~/out-m21-slim/arch/arm64/boot/Image dist-slim/M21-boot-slim.img
 ```
 
-Tested on the M21 on 2026-12-03 (5.15.223 with all modules rebuilt): 310 modules loaded, no BUG/Oops; Wi-Fi, Bluetooth, USB, audio, touch and the media keys work, and `MemTotal` grows by about 9.4 MB.
+Tested on the M21 on 2026-12-03 (5.15.223 with all modules rebuilt): 310 modules loaded, no BUG/Oops; Wi-Fi, Bluetooth, USB, audio, touch and the media keys work, and `MemTotal` grows by about 9.4 MB. Second round tested on 2026-12-05 (with KernelSU, only boot replaced): 310 modules load, 0 boot WARNINGs; Wi-Fi, Bluetooth, USB, charging, audio, the keys and touch work.
 
 ## Built-in KernelSU
 

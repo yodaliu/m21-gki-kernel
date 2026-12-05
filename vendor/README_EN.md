@@ -214,7 +214,7 @@ main's slim variant (`VARIANT=slim scripts/build.sh`, see main's README) changes
 SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-slim
 ```
 
-- `SLIM=1` also merges `vendor/bengal-m21-slim.config` after `bengal-m21.config`. The file is generated: the difference between main's regular and slim `.config` (93 options turned off), plus `CONFIG_LRU_GEN_ENABLED=y`. Regenerate it whenever the fragment changes; the command is in its header.
+- `SLIM=1` also merges `vendor/bengal-m21-slim.config` after `bengal-m21.config`. The file is generated: the difference between main's regular and slim `.config` (150 options turned off), plus `CONFIG_LRU_GEN_ENABLED=y`. Regenerate it whenever the fragment changes; the command is in its header. The 57 options from main's second slim round (2026-12-05) change no CRC and no module uses the exports they remove, so the modules rebuilt before still work; `olddefconfig` confirms that no `=m` module disappears with the new file.
 - camera.ko uses `vendor/symvers/quectel-slim.symvers`: the two gpiolib-quectel export CRCs change with the KMI.
 - `zram.ko` and `zsmalloc.ko` in system_dlkm are GKI modules; take them from main's slim build (`make … O=~/out-m21-slim modules`).
 - `mmrm_test_module` has no source and cannot be rebuilt; it is blocklisted, so booting is unaffected.
@@ -228,4 +228,4 @@ SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-
 
   Without `SLIM=1`, `scripts/mkimg.sh` packs the modules in `~/m21-vendor/dist` for the regular kernel and writes only vendor_dlkm, vendor_boot and vbmeta to `~/m21-vendor/images`. system_dlkm and boot stay as they are (stock system_dlkm, boot from main); use it to put the fixed modules on the device (see [BUGS_EN.md](BUGS_EN.md)).
 
-Tested on the M21 on 2026-12-03: CRC verification shows 0 errors apart from `mmrm_test_module`; 310 modules load, and Wi-Fi, Bluetooth, USB, audio, touch and the media keys work. Retested on 2026-12-04 with the WARNING fixes (`1c4878d`): 0 boot WARNINGs, and DSD playback and waking after screen-off also work (see [BUGS_EN.md](BUGS_EN.md)).
+Tested on the M21 on 2026-12-03: CRC verification shows 0 errors apart from `mmrm_test_module`; 310 modules load, and Wi-Fi, Bluetooth, USB, audio, touch and the media keys work. Retested on 2026-12-04 with the WARNING fixes (`1c4878d`): 0 boot WARNINGs, and DSD playback and waking after screen-off also work (see [BUGS_EN.md](BUGS_EN.md)). On 2026-12-05 only boot was replaced with the second-round slim kernel with KernelSU, the other partitions keeping these modules: 310 modules load, 0 boot WARNINGs, everything works.
