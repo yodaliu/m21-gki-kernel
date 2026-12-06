@@ -1,5 +1,7 @@
 # Public Qualcomm sources matching the stock FW 1.1.0 vendor modules.
-# Fields: <checkout path, relative to $VWORK>|<CodeLinaro project under https://git.codelinaro.org/clo/la/>|<commit>
+# Fields: <checkout path, relative to $VWORK>|<CodeLinaro project under https://git.codelinaro.org/clo/la/>|<commit>[|<tag>]
+#   tag (optional): annotated tag on that commit, fetched too, so the kernel release is 5.15.41-dirty (as the
+#   results in vendor/ were built) rather than 5.15.41-g<commit>-dirty
 #
 # msm-kernel: tag KERNEL.PLATFORM.2.0.r12-01500-kernel.0 (5.15.41, 2023-03-29, branch kernel.lnx.5.15.r16-rel,
 #   the R12 kernel platform of LA.VENDOR.13.2.1.R2).  Stock vermagic is 5.15.41-gf7d0984aa5e2-dirty;
@@ -9,7 +11,7 @@
 # techpacks: revisions from manifest AU_LINUX_ANDROID_LA.VENDOR.13.2.0.R1.11.00.00.925.127 (the last public
 #   LA.VENDOR.13.2.0 release on a 5.15.41 msm-kernel); projects not in that manifest use the newest commit
 #   before 2023-02-01 on the LA.VENDOR.13.2.1 r1-family branch (noted per line).
-kernel_platform/msm-kernel|kernel/msm-5.15|5fc62c1db11e4f0218a64016b4e0aaeb8b02cafc
+kernel_platform/msm-kernel|kernel/msm-5.15|5fc62c1db11e4f0218a64016b4e0aaeb8b02cafc|KERNEL.PLATFORM.2.0.r12-01500-kernel.0
 vendor/qcom/opensource/securemsm-kernel|platform/vendor/qcom/opensource/securemsm-kernel|bc802aa24b485e5e47524c40ad2ec16e959831d0
 vendor/qcom/opensource/mmrm-driver|platform/vendor/opensource/mmrm-driver|0bdd7546c54135613e927f547a69f342bb646c11
 vendor/qcom/opensource/wlan/platform|platform/vendor/qcom-opensource/wlan/platform|16df511d10fc435f27531a398e180dcbf5b2628b
