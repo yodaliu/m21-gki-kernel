@@ -1,0 +1,6 @@
+id=m21_deep_idle
+name=M21 CPU deep idle
+version=v1
+versionCode=1
+author=m21-gki-kernel
+description=Re-enables CPU deep idle (qcom_lpm sleep_disabled=N), which the vendor post_boot script turns off. About 4% longer playback in a test; disable the module to go back.

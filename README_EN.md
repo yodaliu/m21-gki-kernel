@@ -23,6 +23,7 @@ The kernel can directly replace the stock boot partition. For complete build ins
 | `scripts/check-upstream.sh` | Checks whether ACK or KernelSU has a version newer than `UPSTREAM` (run weekly by `.github/workflows/upstream-check.yml`) |
 | `scripts/update-upstream.sh` | Rebases the patches onto a new upstream tag or commit and updates `UPSTREAM`, `patches/`, and the config |
 | `vendor/`, `scripts/{fetch,build,compare}-vendor-*` | Rebuilds the Qualcomm vendor modules (msm-kernel in-tree + techpacks) from public CodeLinaro sources and compares them with stock: 266 of 275 are identical; all 36 FiiO/Quectel private modules are also reconstructed from the stock binaries (see [vendor/README_EN.md](vendor/README_EN.md)) |
+| `ksu-modules/m21-deep-idle/` | Optional KernelSU module: turns CPU deep idle, which the stock firmware disables, back on (see "CPU deep idle") |
 
 ## Requirements
 
@@ -123,6 +124,22 @@ scripts/pack.sh dist-ksu/Image
 After flashing boot, install the KernelSU Manager of the same version (`KernelSU_v3.3.1_32680-release.apk` from the GitHub release) and grant root to apps in it. The kernel carries the signature hash of the official Manager and accepts only that app. If you used APatch before, `/data/adb/ap` and `/data/adb/apd` stay on the device; they do not affect KernelSU.
 
 Tested on the M21 on 2026-12-05 (slim + KernelSU, with all modules rebuilt, only boot replaced): 0 boot WARNINGs, 310 modules loaded; KernelSU version 32680, the Manager is recognized, and `su` gives `uid=0` (`u:r:ksu:s0`).
+
+## CPU deep idle (KernelSU module)
+
+The stock `/vendor/bin/init.kernel.post_boot-bengal.sh` ends with `configure_performance_parameters`, which sets `/sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled` to `Y` (comment in the script: disable low power mode). Idle CPUs then only use WFI and never enter C3 or the cluster's deeper states. The `-iot` variant of the script for another SoC, in the same directory, writes `N` at the same place. This is a vendor setting, not the kernel's, so a KernelSU module handles it and no partition is changed.
+
+`service.sh` in `ksu-modules/m21-deep-idle/` waits for `vendor.post_boot.parsed=1` (the post-boot script has run) and sets `sleep_disabled` back to `N`:
+
+```bash
+(cd ksu-modules/m21-deep-idle && zip -q /tmp/m21-deep-idle.zip module.prop service.sh)
+adb push /tmp/m21-deep-idle.zip /data/local/tmp/
+adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-deep-idle.zip'   # takes effect after a reboot
+```
+
+The same zip can also be installed from the Modules page of KernelSU Manager. To go back to the stock setting, disable or remove the module in the Manager and reboot.
+
+Tested on the M21 on 2026-12-07 (DSD playback, screen off, USB unplugged, 3 min 40 s per phase, on/off/on): average current 328.7 mA / 340.0 mA / 325.5 mA, about 13 mA (about 4%) less with deep idle on. Most of the power goes to the DAC and headphone amplifier, so the saving is small. With deep idle on, DSD and high-rate PCM played without noise or dropouts; after a reboot the module applied itself and the CPUs entered C3. Suspend and resume, Bluetooth and USB DAC output have not had a long test yet.
 
 ## License
 

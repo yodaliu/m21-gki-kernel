@@ -23,6 +23,7 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13)
 | `scripts/check-upstream.sh` | 檢查 ACK 和 KernelSU 有沒有比 `UPSTREAM` 更新的版本（`.github/workflows/upstream-check.yml` 每週執行） |
 | `scripts/update-upstream.sh` | 把補丁搬到新的上游 tag 或 commit 上，並更新 `UPSTREAM`、`patches/` 和 config |
 | `vendor/`、`scripts/{fetch,build,compare}-vendor-*` | 從 CodeLinaro 公開原始碼重建 Qualcomm 的 vendor 模組（msm-kernel 樹內 + techpack），並和原廠比對：275 個中有 266 個完全相同；另從原廠 binary 逆向還原全部 36 個 FiiO/Quectel 私有模組（見 [vendor/README.md](vendor/README.md)） |
+| `ksu-modules/m21-deep-idle/` | 選用的 KernelSU 模組：重新開啟原廠關掉的 CPU 深度省電（見「CPU 深度省電」） |
 
 ## 需求
 
@@ -123,6 +124,22 @@ scripts/pack.sh dist-ksu/Image
 寫入 boot 後安裝同版本的 KernelSU Manager（GitHub Release 的 `KernelSU_v3.3.1_32680-release.apk`），在 App 裡授權需要 root 的程式。kernel 內建了官方 Manager 的簽章雜湊，只認官方簽署的 App。原本用 APatch 的話，`/data/adb/ap`、`/data/adb/apd` 會留在裝置上，不影響 KernelSU。
 
 2026-12-05 在 M21 實測（精簡版 ＋ KernelSU，搭配重建的全部模組，只換 boot）：開機 WARNING 0 個，310 個模組載入；KernelSU 版本 32680，Manager 被辨識，`su` 取得 `uid=0`（`u:r:ksu:s0`）。
+
+## CPU 深度省電（KernelSU 模組）
+
+原廠 vendor 分區的 `/vendor/bin/init.kernel.post_boot-bengal.sh` 在開機最後執行 `configure_performance_parameters`，把 `/sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled` 設成 `Y`（腳本註解：disable low power mode）。這樣 CPU 閒置時只會進入 WFI，不會進入 C3 和 cluster 的深度省電狀態。同一個目錄給另一款 SoC 用的 `-iot` 版腳本，在同一位置寫的是 `N`。這是 vendor 的設定，與 kernel 無關，所以用 KernelSU 模組處理，不改任何分區。
+
+`ksu-modules/m21-deep-idle/` 的 `service.sh` 會等到 `vendor.post_boot.parsed=1`（開機腳本跑完），再把 `sleep_disabled` 設回 `N`：
+
+```bash
+(cd ksu-modules/m21-deep-idle && zip -q /tmp/m21-deep-idle.zip module.prop service.sh)
+adb push /tmp/m21-deep-idle.zip /data/local/tmp/
+adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-deep-idle.zip'   # 重開機後生效
+```
+
+也可以在 KernelSU Manager 的「模組」頁安裝同一個 zip。要恢復原廠設定，就在 Manager 停用或移除模組，再重開機。
+
+2026-12-07 在 M21 實測（播放 DSD，關螢幕，拔掉 USB，每段 3 分 40 秒，依序為開／關／開）：平均電流 328.7 mA／340.0 mA／325.5 mA，開啟後約少 13 mA（約 4%）；大部分耗電來自 DAC 與耳機放大器，所以省得不多。開啟後試聽 DSD 與高取樣率 PCM，沒有雜音或斷續；重開機後模組自動套用，CPU 正常進入 C3。休眠喚醒、藍牙與 USB DAC 輸出還沒做長時間測試。
 
 ## 授權
 
