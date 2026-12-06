@@ -7,6 +7,8 @@
 # Environment (optional):
 #   VARIANT  empty (stock-compatible KMI) or slim
 #   KSU    1: build KernelSU (KSU_COMMIT in UPSTREAM) into the kernel; adds -ksu to OUT and DIST
+#   LTO    thin: ThinLTO instead of the release's full LTO (CI: the full-LTO link needs ~28 GB);
+#          same KMI CRCs, but not the release binary; adds -thin to OUT and DIST
 #   KSU_SRC  KernelSU clone with history (not --depth; the version is its commit count)  default: $HOME/KernelSU
 #   SRC    ACK git clone (shallow is fine)      default: $HOME/kernel-common
 #   OUT    build output directory               default: $HOME/out-m21 (slim: $HOME/out-m21-slim)
@@ -19,9 +21,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/UPSTREAM"
 VARIANT=${VARIANT:-}; case $VARIANT in ""|slim) ;; *) echo "ERROR: VARIANT must be empty or slim" >&2; exit 1;; esac
 KSU=${KSU:-}; case $KSU in ""|1) ;; *) echo "ERROR: KSU must be empty or 1" >&2; exit 1;; esac
+LTO=${LTO:-}; case $LTO in ""|thin) ;; *) echo "ERROR: LTO must be empty or thin" >&2; exit 1;; esac
 VSFX=${VARIANT:+-$VARIANT}; SFX=$VSFX${KSU:+-ksu}
-SRC=${SRC:-$HOME/kernel-common}; OUT=${OUT:-$HOME/out-m21$SFX}; KSU_SRC=${KSU_SRC:-$HOME/KernelSU}
-CLANG=${CLANG:-$HOME/toolchains/clang-r450784e}; DIST=${DIST:-$ROOT/dist$SFX}; JOBS=${JOBS:-$(nproc)}
+SRC=${SRC:-$HOME/kernel-common}; OUT=${OUT:-$HOME/out-m21$SFX${LTO:+-$LTO}}; KSU_SRC=${KSU_SRC:-$HOME/KernelSU}
+CLANG=${CLANG:-$HOME/toolchains/clang-r450784e}; DIST=${DIST:-$ROOT/dist$SFX${LTO:+-$LTO}}; JOBS=${JOBS:-$(nproc)}
 SYMVERS_REF=${SYMVERS_REF:-$ROOT/kmi/vmlinux$VSFX.symvers}
 export PATH=$CLANG/bin:$PATH
 export GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-$(git config user.name || echo m21-build)}
@@ -56,6 +59,7 @@ if [ -n "$KSU" ]; then ln -sfn "$KSU_SRC/kernel" "$SRC/drivers/kernelsu"
 elif [ -L "$SRC/drivers/kernelsu" ]; then rm "$SRC/drivers/kernelsu"; fi
 cp "$ROOT/config/m21.config" "$OUT/.config"
 [ -z "$KSU" ] || "$SRC/scripts/config" --file "$OUT/.config" -e KSU
+[ -z "$LTO" ] || "$SRC/scripts/config" --file "$OUT/.config" -d LTO_CLANG_FULL -e LTO_CLANG_THIN
 FRAG=$ROOT/config/m21-slim.fragment
 if [ "$VARIANT" = slim ]; then   # fragment lines: "# CONFIG_X is not set" or "CONFIG_X=y"
   sed -n 's/^# CONFIG_\([A-Za-z0-9_]*\) is not set$/-d \1/p; s/^CONFIG_\([A-Za-z0-9_]*\)=y$/-e \1/p' "$FRAG" \
@@ -68,11 +72,14 @@ if [ "$VARIANT" = slim ]; then   # every fragment option must survive olddefconf
         grep '^CONFIG_' "$FRAG" | while read -r l; do grep -qxF "$l" "$OUT/.config" || echo "$l"; done)
   [ -z "$bad" ] || die "olddefconfig overrode slim options: $(echo $bad)"
 else
-  diff -q <({ grep '^CONFIG_' "$ROOT/config/m21.config"; [ -z "$KSU" ] || echo CONFIG_KSU=y; } | sort) \
-          <(grep '^CONFIG_' "$OUT/.config" | sort) >/dev/null \
+  # CONFIG_PAHOLE_VERSION only records the host's pahole (1.31 on CentOS 10, 1.25 on Ubuntu 24.04)
+  diff -q <({ grep '^CONFIG_' "$ROOT/config/m21.config"; [ -z "$KSU" ] || echo CONFIG_KSU=y; } | grep -v '^CONFIG_PAHOLE_VERSION=' \
+              | if [ -n "$LTO" ]; then sed 's/^CONFIG_LTO_CLANG_FULL=y$/CONFIG_LTO_CLANG_THIN=y/'; else cat; fi | sort) \
+          <(grep '^CONFIG_' "$OUT/.config" | grep -v '^CONFIG_PAHOLE_VERSION=' | sort) >/dev/null \
     || die "olddefconfig changed the config; review with scripts/update-upstream.sh or update config/m21.config"
 fi
 [ -z "$KSU" ] || grep -qx CONFIG_KSU=y "$OUT/.config" || die "CONFIG_KSU=y did not survive olddefconfig"
+[ -z "$LTO" ] || grep -qx CONFIG_LTO_CLANG_THIN=y "$OUT/.config" || die "CONFIG_LTO_CLANG_THIN=y did not survive olddefconfig"
 SECONDS=0
 m -j"$JOBS" Image > "$DIST/build.log" 2>&1 || { tail -20 "$DIST/build.log"; die "build failed (see $DIST/build.log)"; }
 echo "build OK in ${SECONDS}s"
