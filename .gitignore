@@ -2,6 +2,7 @@ dist/
 dist-slim/
 dist-ksu/
 dist-slim-ksu/
+dist*-thin/
 *.img
 Image
 *.log

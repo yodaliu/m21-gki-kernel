@@ -4,6 +4,7 @@ name: build
 
 on:
   push:
+    branches: [main]   # vendor-modules merges only repeat main's build
     paths-ignore: ['**.md', 'docs/**', 'vendor/**']
   pull_request:
     paths-ignore: ['**.md', 'docs/**', 'vendor/**']
@@ -33,17 +34,18 @@ jobs:
     env:
       VARIANT: ${{ matrix.variant }}
       KSU: ${{ matrix.ksu }}
+      LTO: thin   # the full-LTO vmlinux link needs ~28 GB, the runner has 16 GB; ThinLTO peaks at ~6 GB, same KMI CRCs
       CLANG_PREBUILTS_COMMIT: 5538393cf30cb39da6d53730a9b85f36958230da
       GIT_COMMITTER_NAME: m21-ci
       GIT_COMMITTER_EMAIL: m21-ci@localhost
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Settings
         run: |
           # only what the steps below need: an exported LOCALVERSION would be appended to the release again
           grep -E '^(UPSTREAM_URL|UPSTREAM_COMMIT|KSU_URL|KSU_TAG)=' UPSTREAM >> "$GITHUB_ENV"
-          echo "SFX=${VARIANT:+-$VARIANT}${KSU:+-ksu}" >> "$GITHUB_ENV"
+          echo "SFX=${VARIANT:+-$VARIANT}${KSU:+-ksu}-$LTO" >> "$GITHUB_ENV"
 
       - name: Host packages
         run: |
@@ -52,7 +54,7 @@ jobs:
 
       - name: Cache clang r450784e
         id: clang
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/toolchains/clang-r450784e
           key: clang-r450784e-${{ env.CLANG_PREBUILTS_COMMIT }}
@@ -61,8 +63,9 @@ jobs:
         if: steps.clang.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/toolchains/clang-r450784e
-          curl -fsSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/$CLANG_PREBUILTS_COMMIT/clang-r450784e.tar.gz" \
-            | tar xz -C ~/toolchains/clang-r450784e
+          curl -fsSL --retry 5 --retry-all-errors -o clang.tar.gz \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/$CLANG_PREBUILTS_COMMIT/clang-r450784e.tar.gz"
+          tar xzf clang.tar.gz -C ~/toolchains/clang-r450784e && rm clang.tar.gz
 
       - name: ACK source
         run: |
@@ -91,9 +94,14 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          { echo "### ${VARIANT:-regular}${KSU:++ksu}"; echo '```'; cat build-summary.txt 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          set +e   # report whatever exists; a missing file must not end the step
+          { echo "### ${VARIANT:-regular}${KSU:++ksu}"; echo '```'; cat build-summary.txt 2>/dev/null; echo '```'
+            if [ "${{ job.status }}" != success ]; then
+              echo '#### last lines of build.log, memory and disk'; echo '```'
+              tail -40 "dist$SFX/build.log" 2>/dev/null; free -h; df -h /; echo '```'
+            fi; } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: m21-${{ matrix.variant || 'regular' }}${{ matrix.ksu && '-ksu' || '' }}
