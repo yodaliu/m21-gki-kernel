@@ -47,7 +47,7 @@ scripts/pack.sh                      # 產生 dist/M21-boot-<release>.img
 
 路徑可以用環境變數覆寫：`SRC`、`OUT`、`CLANG`、`DIST`、`FW`、`MKBOOTIMG_DIR`、`AVBTOOL`。
 
-每次 push 到 main 或 pull request（只改文件時除外），GitHub Actions 會用同一個 `scripts/build.sh` 建置一般版、精簡版，以及兩者各自內建 KernelSU 的版本，共四個 job，各自做 KMI 比對並用 `scripts/pack.sh` 打包。Image、boot.img、`vmlinux.symvers` 和建置日誌放在該次執行的 Artifacts（保留 14 天）。CI 用 `LTO=thin`（ThinLTO）建置：正式版的 full LTO 在連結 vmlinux 時要用到約 28 GB 記憶體，GitHub 免費 runner 只有 16 GB；ThinLTO 峰值約 6 GB，KMI 的 CRC 相同，但 Image 和本機正式版不是同一個二進位檔，只用來檢查，不要拿去刷機。CI 只用公開的 ACK 原始碼、AOSP clang 和打包工具，不需要原廠韌體，所以不做原廠模組的離線驗證。版本字串裡的 commit 編號會和本機建置不同。也可以在 Actions 頁面用 “Run workflow” 手動執行。
+每次 push 到 main 或 pull request（只改文件或 `ksu-modules/` 時除外），GitHub Actions 會用同一個 `scripts/build.sh` 建置一般版、精簡版，以及兩者各自內建 KernelSU 的版本，共四個 job，各自做 KMI 比對並用 `scripts/pack.sh` 打包。Image、boot.img、`vmlinux.symvers` 和建置日誌放在該次執行的 Artifacts（保留 14 天）。CI 用 `LTO=thin`（ThinLTO）建置：正式版的 full LTO 在連結 vmlinux 時要用到約 28 GB 記憶體，GitHub 免費 runner 只有 16 GB；ThinLTO 峰值約 6 GB，KMI 的 CRC 相同，但 Image 和本機正式版不是同一個二進位檔，只用來檢查，不要拿去刷機。CI 只用公開的 ACK 原始碼、AOSP clang 和打包工具，不需要原廠韌體，所以不做原廠模組的離線驗證。版本字串裡的 commit 編號會和本機建置不同。也可以在 Actions 頁面用 “Run workflow” 手動執行。
 
 ## 開機與寫入
 

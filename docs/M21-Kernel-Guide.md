@@ -6,14 +6,14 @@
 
 本文件說明如何從公開的 Android Common Kernel（ACK）源碼，建置一個能在 FiiO M21 上正常開機、並和原廠全部驅動模組相容的 kernel。後半部完整記錄這個 kernel 從「無法開機」到「正常開進 Android」的除錯過程、使用的方法和每一步的依據。
 
-**目前狀態**：依本文建置的 kernel 已用 `fastboot boot` 實際開機成功，結果如下：
+**最初驗證結果（2026-11-23）**：依本文建置的 kernel 第一次用 `fastboot boot` 實際開機成功，結果如下：
 - 29 秒內 `boot_completed=1`；
 - 桌面、觸控、耳機輸出、音量控制、USB adb 都正常；
 - 實際載入的模組數量和原廠相同，都是 310 個（只比對了數量，見 2.3 節）。
 
-最終版已**寫入 slot `_a` 的 boot 分區**，寫入前已先備份原本的 boot 分區。寫入後再確認：Wi‑Fi 連線、藍牙配對與連線也都正常。
+之後寫入 slot `_a` 的 boot 分區（寫入前已先備份原本的 boot 分區），再確認 Wi‑Fi 連線、藍牙配對與連線也都正常。之後各版本（包括精簡版與內建 KernelSU）的實測見 1.1 節。
 
-**尚未驗證**：休眠喚醒、長時間播放。
+**尚未長時間測試**：休眠喚醒、長時間播放。短時間的 DSD 播放與關螢幕後喚醒已測過（見 1.1 節，以及 `vendor-modules` 分支的 `vendor/BUGS.md`）。
 
 ---
 
@@ -23,7 +23,7 @@
 
 | 檔案 | 用途 |
 |---|---|
-| `patches/` | 第 5 節的三個源碼補丁 |
+| `patches/` | 第 5 節的四個源碼補丁（第 4 個是選用的 KernelSU 掛勾） |
 | `config/m21.config` | 第 5 節產生的最終 config |
 | `kmi/vmlinux.symvers` | KMI 參考檔，比對 CRC 是否改變 |
 | `scripts/build.sh`、`scripts/pack.sh` | 自動完成第 5–7 節的建置與打包 |
@@ -49,9 +49,20 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 | kernel 源碼 | ACK `android13-5.15-2026-12`，commit `b2db35955f70d03f33f643ba1073cb94ea45f1f4`（Linux 5.15.223，KMI generation 8）。本文最初以 `3540cf72`（5.15.220）建置，第 8 節的除錯紀錄都是那個版本 |
 | 編譯器 | AOSP prebuilt clang r450784e（clang 14.0.7），與原廠相同 |
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`** |
-| 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 |
+| 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
-| 實測版本 | ① 2026-11-23：`5.15.220-m21-android13-8-g3540cf724bf0-dirty`（只有補丁 ①②），先 `fastboot boot` 驗證再寫入 `boot_a`，重開機 35 秒進入桌面；沒有補丁 ③，播放/暫停要按兩次 ② 2026-12-02：5.15.223 一般版，同樣缺補丁 ③ ③ 2026-12-03：5.15.223 精簡版（見 README）含三個補丁，`5.15.223-m21-android13-8-g59414d894462`，Image SHA-256 `1cec130b…4b43b867`，boot.img SHA-256 `335c5682…9cd8153d`（APatch 修補前），寫入 `boot_a` 後播放/暫停按一次就動作 ④ 2026-12-04：5.15.223 一般版含三個補丁，同一個 release 字串，Image SHA-256 `ae2da14f…da6d7079`，boot.img SHA-256 `999cb249…cbf914d5`（APatch 修補前），搭配原廠 vendor_boot、vendor_dlkm、system_dlkm、vbmeta。先 `fastboot boot` 驗證：310 個模組全部載入，Wi-Fi、藍牙、充電、音訊正常，播放/暫停按一次就動作，FiiO Music 播放 DSD64/128/256 正常；APatch 修補後寫入 `boot_a`，重開機 35 秒進入桌面，root 正常。開機時的 6 個 WARNING 都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`） ⑤ 2026-12-05：精簡版內建 KernelSU v3.3.1（補丁 ①–④，`5.15.223-m21-android13-8-ga4e29632d82b`），boot.img SHA-256 `43028e8a…3b3c3737`，只寫入 `boot_a`（其他分區沿用重建模組）。開機 WARNING 0 個，310 個模組載入；安裝 KernelSU Manager 後 `su` 取得 root。同日再換上第二輪精簡的版本（boot.img SHA-256 `19d2460b…`，見 README「精簡版」）：結果相同，Wi-Fi、藍牙、USB、充電、音訊、按鍵與觸控正常 |
+| 實測版本 | 從 5.15.220 到精簡版＋內建 KernelSU，共 5 輪，見 1.1 節 |
+
+### 1.1 實測紀錄
+
+1. **2026-11-23**：`5.15.220-m21-android13-8-g3540cf724bf0-dirty`，只有補丁 ①②。先 `fastboot boot` 驗證，再寫入 `boot_a`，重開機 35 秒進入桌面。沒有補丁 ③，播放/暫停要按兩次。
+2. **2026-12-02**：5.15.223 一般版，同樣缺補丁 ③。
+3. **2026-12-03**：5.15.223 精簡版（見 README），含補丁 ①–③，`5.15.223-m21-android13-8-g59414d894462`，Image SHA-256 `1cec130b…4b43b867`，boot.img SHA-256 `335c5682…9cd8153d`（APatch 修補前）。寫入 `boot_a` 後，播放/暫停按一次就動作。
+4. **2026-12-04**：5.15.223 一般版，含補丁 ①–③，release 字串同上，Image SHA-256 `ae2da14f…da6d7079`，boot.img SHA-256 `999cb249…cbf914d5`（APatch 修補前），搭配原廠 vendor_boot、vendor_dlkm、system_dlkm、vbmeta。
+   - 先 `fastboot boot` 驗證：310 個模組全部載入，Wi-Fi、藍牙、充電、音訊正常，播放/暫停按一次就動作，FiiO Music 播放 DSD64/128/256 正常。
+   - 用 APatch 修補後寫入 `boot_a`，重開機 35 秒進入桌面，root 正常。
+   - 開機時的 6 個 WARNING 都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`）。
+5. **2026-12-05**：精簡版內建 KernelSU v3.3.1，含補丁 ①–④，`5.15.223-m21-android13-8-ga4e29632d82b`，boot.img SHA-256 `43028e8a…3b3c3737`。只寫入 `boot_a`，其他分區沿用重建模組。開機 WARNING 0 個，310 個模組載入；安裝 KernelSU Manager 後 `su` 取得 root。同日再換上第二輪精簡的版本（boot.img SHA-256 `19d2460b…`）：結果相同，Wi-Fi、藍牙、USB、充電、音訊、按鍵與觸控正常。
 
 ---
 
