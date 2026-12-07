@@ -7,3 +7,4 @@ dist*-thin/
 Image
 *.log
 config/*.new
+__pycache__/

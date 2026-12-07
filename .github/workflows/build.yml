@@ -5,9 +5,9 @@ name: build
 on:
   push:
     branches: [main]   # vendor-modules merges only repeat main's build
-    paths-ignore: ['**.md', 'docs/**', 'vendor/**']
+    paths-ignore: ['**.md', 'docs/**', 'vendor/**', 'ksu-modules/**']
   pull_request:
-    paths-ignore: ['**.md', 'docs/**', 'vendor/**']
+    paths-ignore: ['**.md', 'docs/**', 'vendor/**', 'ksu-modules/**']
   workflow_dispatch:
 
 permissions:

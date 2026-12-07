@@ -6,14 +6,14 @@
 
 This document explains how to build a kernel from publicly available Android Common Kernel (ACK) source that boots properly on the FiiO M21 and is compatible with all stock driver modules. The second half provides a complete record of debugging this kernel from “unable to boot” to “booting into Android normally,” including the methods used and the evidence behind each step.
 
-**Current status**: The kernel built according to this document has successfully booted on the device using `fastboot boot`, with the following results:
+**First verification (2026-11-23)**: The kernel built according to this document first booted on the device using `fastboot boot`, with the following results:
 - `boot_completed=1` within 29 seconds;
 - The home screen, touchscreen, headphone output, volume control, and USB adb all work normally;
 - The number of modules actually loaded is the same as with the stock kernel: 310 (only the counts were compared; see Section 2.3).
 
-The final version has been **flashed to the boot partition of slot `_a`**, after backing up the original boot partition. After flashing, Wi‑Fi connectivity and Bluetooth pairing and connectivity were also confirmed to work normally.
+It was then flashed to the boot partition of slot `_a`, after backing up the original boot partition, and Wi‑Fi connectivity and Bluetooth pairing and connectivity were also confirmed to work normally. Later builds, including the slim variant and built-in KernelSU, were tested as listed in Section 1.1.
 
-**Not yet verified**: Suspend/resume and extended playback.
+**Not yet tested over a long period**: Suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off have passed (see Section 1.1 and `vendor/BUGS_EN.md` on the `vendor-modules` branch).
 
 ---
 
@@ -23,7 +23,7 @@ This document accompanies the **`m21-gki-kernel`** repository: <https://github.c
 
 | File | Purpose |
 |---|---|
-| `patches/` | The three source patches in Section 5 |
+| `patches/` | The four source patches in Section 5 (the fourth is an optional hook for built-in KernelSU) |
 | `config/m21.config` | The final config produced in Section 5 |
 | `kmi/vmlinux.symvers` | KMI reference file for checking whether CRCs have changed |
 | `scripts/build.sh`, `scripts/pack.sh` | Automate the building and packaging in Sections 5–7 |
@@ -49,9 +49,20 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 | Kernel source | ACK `android13-5.15-2026-12`, commit `b2db35955f70d03f33f643ba1073cb94ea45f1f4` (Linux 5.15.223, KMI generation 8). This document was first built on `3540cf72` (5.15.220); the debugging record in Section 8 is from that version |
 | Compiler | AOSP prebuilt clang r450784e (clang 14.0.7), the same as stock |
 | Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled** |
-| Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling |
+| Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU |
 | Key finding | The stock kernel has the `i2c-gpio` driver built in, but the stock `/proc/config.gz` shows `# CONFIG_I2C_GPIO is not set`. Without this driver, both USB/charging failures and resets during boot occur; see Section 8 |
-| Tested builds | ① 2026-11-23: `5.15.220-m21-android13-8-g3540cf724bf0-dirty` (patches ① and ② only), verified with `fastboot boot`, then flashed to `boot_a`; the home screen appeared 35 seconds after reboot. Without patch ③, play/pause needed two presses ② 2026-12-02: the regular 5.15.223 build, also without patch ③ ③ 2026-12-03: the 5.15.223 slim build (see the README) with all three patches, `5.15.223-m21-android13-8-g59414d894462`, Image SHA-256 `1cec130b…4b43b867`, boot.img SHA-256 `335c5682…9cd8153d` (before APatch); flashed to `boot_a`, play/pause works with one press ④ 2026-12-04: the regular 5.15.223 build with all three patches, same release string, Image SHA-256 `ae2da14f…da6d7079`, boot.img SHA-256 `999cb249…cbf914d5` (before APatch), with the stock vendor_boot, vendor_dlkm, system_dlkm and vbmeta. Verified with `fastboot boot` first: all 310 modules loaded; Wi-Fi, Bluetooth, charging and audio work; play/pause works with one press; FiiO Music plays DSD64/128/256. After APatch it was flashed to `boot_a`; the home screen appeared 35 seconds after reboot and root works. The 6 boot-time WARNINGs all come from stock modules (3 in `fiio_underlay_modules`, plus `goodix_gt9xx_ts`, `sched_walt` and `msm_kgsl`); with the fixed rebuilt modules from the `vendor-modules` branch there are none (see `vendor/BUGS_EN.md` on that branch) ⑤ 2026-12-05: slim with KernelSU v3.3.1 built in (patches ①–④, `5.15.223-m21-android13-8-ga4e29632d82b`), boot.img SHA-256 `43028e8a…3b3c3737`, written to `boot_a` only (the other partitions keep the rebuilt modules). 0 boot WARNINGs, 310 modules loaded; after installing the KernelSU Manager, `su` gives root. The second slim round was flashed the same day (boot.img SHA-256 `19d2460b…`, see "Slim variant" in the README): same result, and Wi-Fi, Bluetooth, USB, charging, audio, the keys and touch work |
+| Tested builds | Five rounds, from 5.15.220 to slim with built-in KernelSU; see Section 1.1 |
+
+### 1.1 Test Record
+
+1. **2026-11-23**: `5.15.220-m21-android13-8-g3540cf724bf0-dirty`, patches ① and ② only. Verified with `fastboot boot`, then flashed to `boot_a`; the home screen appeared 35 seconds after reboot. Without patch ③, play/pause needed two presses.
+2. **2026-12-02**: the regular 5.15.223 build, also without patch ③.
+3. **2026-12-03**: the 5.15.223 slim build (see the README) with patches ①–③, `5.15.223-m21-android13-8-g59414d894462`, Image SHA-256 `1cec130b…4b43b867`, boot.img SHA-256 `335c5682…9cd8153d` (before APatch). Flashed to `boot_a`; play/pause works with one press.
+4. **2026-12-04**: the regular 5.15.223 build with patches ①–③, same release string, Image SHA-256 `ae2da14f…da6d7079`, boot.img SHA-256 `999cb249…cbf914d5` (before APatch), with the stock vendor_boot, vendor_dlkm, system_dlkm and vbmeta.
+   - Verified with `fastboot boot` first: all 310 modules loaded; Wi-Fi, Bluetooth, charging and audio work; play/pause works with one press; FiiO Music plays DSD64/128/256.
+   - After APatch it was flashed to `boot_a`; the home screen appeared 35 seconds after reboot and root works.
+   - The 6 boot-time WARNINGs all come from stock modules (3 in `fiio_underlay_modules`, plus `goodix_gt9xx_ts`, `sched_walt` and `msm_kgsl`); with the fixed rebuilt modules from the `vendor-modules` branch there are none (see `vendor/BUGS_EN.md` on that branch).
+5. **2026-12-05**: slim with KernelSU v3.3.1 built in, patches ①–④, `5.15.223-m21-android13-8-ga4e29632d82b`, boot.img SHA-256 `43028e8a…3b3c3737`. Written to `boot_a` only; the other partitions keep the rebuilt modules. 0 boot WARNINGs, 310 modules loaded; after installing the KernelSU Manager, `su` gives root. The second slim round was flashed the same day (boot.img SHA-256 `19d2460b…`): same result, and Wi-Fi, Bluetooth, USB, charging, audio, the keys and touch work.
 
 ---
 
