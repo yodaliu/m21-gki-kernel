@@ -12,7 +12,7 @@ English: [README_EN.md](README_EN.md)
 
 | 路徑 | 內容 |
 |---|---|
-| `SOURCES` | 17 個 CodeLinaro 倉庫與釘選的 commit（格式 `路徑\|專案\|commit`） |
+| `SOURCES` | 17 個 CodeLinaro 倉庫與釘選的 commit（格式 `路徑\|專案\|commit[\|tag]`；msm-kernel 另外釘選 tag，說明見檔頭） |
 | `bengal-m21.config` | 疊加在 `gki_defconfig` + `vendor/bengal_GKI.config` 上的設定 |
 | `modules/qcom-intree.list` | 218 個 msm-kernel 樹內模組 |
 | `modules/qcom-techpack.list` | 57 個 techpack（外部模組）模組 |
@@ -29,6 +29,7 @@ English: [README_EN.md](README_EN.md)
 | `../scripts/fetch-vendor-sources.sh` | 依 `SOURCES` 抓取原始碼（shallow fetch，約 1.5 GB） |
 | `../scripts/build-vendor-modules.sh` | 建置樹內模組（`kernel`）和 techpack（`techpacks`），預設 `all` |
 | `../scripts/compare-vendor-modules.py` | 比對原廠與重建的模組 |
+| `../scripts/mkimg.sh`、`../scripts/cpio-swap.py`、`../scripts/patch-vbmeta.py` | 把重建模組打包成 vendor_boot、vendor_dlkm、vbmeta 等映像（後兩支是 mkimg.sh 用的輔助程式，見最後一節） |
 | `../scripts/extract-gw-fpga-firmware.py`、`../scripts/extract-hynitron-firmware.py` | 建置時從原廠模組取出 FPGA bitstream 與觸控韌體，產生標頭（不收錄在 repo） |
 | `../scripts/prepare-stock-modules.sh`、`../scripts/verify-all-modules.py` | 從韌體取出原廠三個分區的模組；離線驗證 CRC 與載入順序 |
 

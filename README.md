@@ -22,7 +22,7 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13)
 | `.github/workflows/build.yml` | GitHub Actions：自動建置四種組合並做 KMI 比對（見「建置」） |
 | `scripts/check-upstream.sh` | 檢查 ACK 和 KernelSU 有沒有比 `UPSTREAM` 更新的版本（`.github/workflows/upstream-check.yml` 每週執行） |
 | `scripts/update-upstream.sh` | 把補丁搬到新的上游 tag 或 commit 上，並更新 `UPSTREAM`、`patches/` 和 config |
-| `vendor/`、`scripts/{fetch,build,compare}-vendor-*` | 從 CodeLinaro 公開原始碼重建 Qualcomm 的 vendor 模組（msm-kernel 樹內 + techpack），並和原廠比對：275 個中有 266 個完全相同；另從原廠 binary 逆向還原全部 36 個 FiiO/Quectel 私有模組（見 [vendor/README.md](vendor/README.md)） |
+| `vendor/`、`scripts/{fetch,build,compare}-vendor-*`、`scripts/mkimg.sh` | 從 CodeLinaro 公開原始碼重建 Qualcomm 的 vendor 模組（msm-kernel 樹內 + techpack），並和原廠比對：275 個中有 266 個完全相同；另從原廠 binary 逆向還原全部 36 個 FiiO/Quectel 私有模組（見 [vendor/README.md](vendor/README.md)） |
 | `ksu-modules/m21-deep-idle/` | 選用的 KernelSU 模組：重新開啟原廠關掉的 CPU 深度省電（見「CPU 深度省電」） |
 
 ## 需求

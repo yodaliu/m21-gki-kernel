@@ -22,7 +22,7 @@ The kernel can directly replace the stock boot partition. For complete build ins
 | `.github/workflows/build.yml` | GitHub Actions: builds the four combinations automatically and runs the KMI check (see "Build") |
 | `scripts/check-upstream.sh` | Checks whether ACK or KernelSU has a version newer than `UPSTREAM` (run weekly by `.github/workflows/upstream-check.yml`) |
 | `scripts/update-upstream.sh` | Rebases the patches onto a new upstream tag or commit and updates `UPSTREAM`, `patches/`, and the config |
-| `vendor/`, `scripts/{fetch,build,compare}-vendor-*` | Rebuilds the Qualcomm vendor modules (msm-kernel in-tree + techpacks) from public CodeLinaro sources and compares them with stock: 266 of 275 are identical; all 36 FiiO/Quectel private modules are also reconstructed from the stock binaries (see [vendor/README_EN.md](vendor/README_EN.md)) |
+| `vendor/`, `scripts/{fetch,build,compare}-vendor-*`, `scripts/mkimg.sh` | Rebuilds the Qualcomm vendor modules (msm-kernel in-tree + techpacks) from public CodeLinaro sources and compares them with stock: 266 of 275 are identical; all 36 FiiO/Quectel private modules are also reconstructed from the stock binaries (see [vendor/README_EN.md](vendor/README_EN.md)) |
 | `ksu-modules/m21-deep-idle/` | Optional KernelSU module: turns CPU deep idle, which the stock firmware disables, back on (see "CPU deep idle") |
 
 ## Requirements
