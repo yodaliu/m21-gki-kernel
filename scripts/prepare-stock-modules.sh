@@ -35,7 +35,10 @@ start = -(-hdr_size // page) * page
 open(sys.argv[2], 'wb').write(d[start:start + rd_size])
 print(f'vendor_boot v{ver}: ramdisk {rd_size} bytes @ {start}')
 EOF
-rm -rf "$SCRATCH/rd" && mkdir -p "$SCRATCH/rd" && cd "$SCRATCH/rd"
+# separate commands so that set -e stops here: if cd were skipped, cpio would unpack into the current directory
+rm -rf "$SCRATCH/rd" || { echo "ERROR: cannot remove $SCRATCH/rd (owned by root? sudo rm -rf $SCRATCH)" >&2; exit 1; }
+mkdir -p "$SCRATCH/rd"
+cd "$SCRATCH/rd"
 (lz4 -dc "$SCRATCH/ramdisk.bin" 2>/dev/null || gzip -dc "$SCRATCH/ramdisk.bin") | cpio -idm --quiet
 echo "vendor_boot modules: $(ls lib/modules/*.ko | wc -l), first-stage modules.load: $(wc -l < lib/modules/modules.load) lines"
 

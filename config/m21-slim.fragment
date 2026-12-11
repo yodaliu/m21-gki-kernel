@@ -26,7 +26,7 @@
 # Debug data
 # CONFIG_IKHEADERS is not set
 # CONFIG_DEBUG_INFO_BTF is not set
-# Round 2 (2026-12-05). Hardware the M21 does not have: other SoCs' PCIe/UART, ARM reference blocks, PS/2
+# Hardware the M21 does not have (changes no CRC): other SoCs' PCIe/UART, ARM reference blocks, PS/2
 # CONFIG_PCIE_KIRIN is not set
 # CONFIG_SCSI_UFSHCD_PCI is not set
 # CONFIG_SCSI_UFS_DWC_TC_PLATFORM is not set

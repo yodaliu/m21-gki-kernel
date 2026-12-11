@@ -1,7 +1,7 @@
-From a4e29632d82bdc4986aca0fcd193a01e4c1bdb87 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Claude Opus 5.5" <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 21:50:35 +0800
-Subject: [PATCH] drivers: add an optional hook for a built-in KernelSU
+Subject: [PATCH 4/4] drivers: add an optional hook for a built-in KernelSU
 
 KernelSU is built into the kernel from drivers/kernelsu, a link to the
 kernel/ directory of a KernelSU checkout.  Kconfig in 5.15 has no
@@ -44,6 +44,3 @@ index a110338c8..38f89bcf4 100644
  obj-$(CONFIG_COUNTER)		+= counter/
  obj-$(CONFIG_MOST)		+= most/
 +obj-$(CONFIG_KSU)		+= kernelsu/
--- 
-2.52.0
-

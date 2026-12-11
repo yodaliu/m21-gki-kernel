@@ -4,7 +4,8 @@
 # Usage:  scripts/check-upstream.sh
 # Exit codes: 0 = up to date, 1 = an update is available (or a check failed), 2 = network/parse error.
 # Reports to $GITHUB_STEP_SUMMARY too when set (the weekly .github/workflows/upstream-check.yml).
-# To move to a new ACK release branch: scripts/update-upstream.sh <branch> (see README).
+# UPSTREAM_REF is either a release branch (android13-5.15-YYYY-MM) or the development branch itself.
+# To move: scripts/update-upstream.sh <branch> (see README).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/UPSTREAM"
@@ -21,7 +22,9 @@ sub_of() { gitiles "$1" Makefile | sed -n 's/^SUBLEVEL = //p'; }
 kmi_of() { gitiles "$1" build.config.common | sed -n 's/^KMI_GENERATION=//p'; }
 
 say "pinned:  $UPSTREAM_REF ($UPSTREAM_VERSION, ${UPSTREAM_COMMIT:0:12})"
-if [[ "$newest" > "$UPSTREAM_REF" ]]; then
+if [ "$UPSTREAM_REF" = "$UPSTREAM_BRANCH" ]; then
+  say "tracking the $UPSTREAM_BRANCH development branch; newest release branch: $newest"
+elif [[ "$newest" > "$UPSTREAM_REF" ]]; then
   update=1
   say "NEW ACK release branch: $newest (5.15.$(sub_of "$newest"), KMI_GENERATION=$(kmi_of "$newest"))"
   say "  -> scripts/update-upstream.sh $newest"
@@ -32,7 +35,7 @@ cur=$(awk -v r="refs/heads/$UPSTREAM_REF" '$2 == r {print $1}' <<<"$heads")
 if [ -n "$cur" ] && [ "$cur" != "$UPSTREAM_COMMIT" ]; then
   update=1; say "NEW commits on $UPSTREAM_REF: ${cur:0:12} -> scripts/update-upstream.sh $UPSTREAM_REF"
 fi
-say "$UPSTREAM_BRANCH tip: ${tip:0:12} (5.15.$(sub_of "$UPSTREAM_BRANCH")), not a release; for information only"
+[ "$UPSTREAM_REF" = "$UPSTREAM_BRANCH" ] || say "$UPSTREAM_BRANCH tip: ${tip:0:12} (5.15.$(sub_of "$UPSTREAM_BRANCH")), not a release; for information only"
 
 ksu=$(git ls-remote --tags --sort=-v:refname "$KSU_URL" 'v*' | grep -v '\^{}' | head -1 | sed 's#.*refs/tags/##') \
   || die "cannot list $KSU_URL"

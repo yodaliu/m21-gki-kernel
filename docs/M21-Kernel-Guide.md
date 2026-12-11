@@ -1,19 +1,17 @@
-# FiiO M21 自編 GKI Kernel：建置、驗證與除錯全紀錄
+# FiiO M21 自編 GKI Kernel：建置、驗證與除錯紀錄
 
-> 作者：Claude Opus 5.5
-> 日期：2026-11-23
-> 適用：FiiO M21（Snapdragon 680 / SM6225），韌體 FW 1.1.0（Android 13）
+> 適用：FiiO M21（Snapdragon 680 / SM6225），韌體 FW 1.1.0、1.1.1（Android 13）
 
-本文件說明如何從公開的 Android Common Kernel（ACK）源碼，建置一個能在 FiiO M21 上正常開機、並和原廠全部驅動模組相容的 kernel。後半部完整記錄這個 kernel 從「無法開機」到「正常開進 Android」的除錯過程、使用的方法和每一步的依據。
+本文件說明如何從公開的 Android Common Kernel（ACK）源碼，建置一個能在 FiiO M21 上正常開機、並和原廠全部驅動模組相容的 kernel。
 
-**最初驗證結果（2026-11-23）**：依本文建置的 kernel 第一次用 `fastboot boot` 實際開機成功，結果如下：
-- 29 秒內 `boot_completed=1`；
-- 桌面、觸控、耳機輸出、音量控制、USB adb 都正常；
-- 實際載入的模組數量和原廠相同，都是 310 個（只比對了數量，見 2.3 節）。
+**文件結構**
+- 第 0–1 節：配套檔案、操作環境與結論摘要。
+- 第 2 節：裝置與原廠韌體的事實，以及本 kernel 和原廠的差異。
+- 第 3–7 節：操作步驟：準備環境、取得原廠素材、建置、驗證、打包、備份、暫啟、寫入與還原。
+- 第 8 節：除錯紀錄，說明為什麼必須開啟 `CONFIG_I2C_GPIO=y`，以及用到的方法。
+- 第 9 節：社群資料整理。
 
-之後寫入 slot `_a` 的 boot 分區（寫入前已先備份原本的 boot 分區），再確認 Wi‑Fi 連線、藍牙配對與連線也都正常。之後各版本（包括精簡版與內建 KernelSU）的實測見 1.1 節。
-
-**尚未長時間測試**：休眠喚醒、長時間播放。短時間的 DSD 播放與關螢幕後喚醒已測過（見 1.1 節，以及 `vendor-modules` 分支的 `vendor/BUGS.md`）。
+**需要的背景**：會用 Linux shell、git、adb 與 fastboot，知道 bootloader 解鎖和 A/B 分區的意思。不需要事先了解 M21 或 kernel 開發，第 2 節會說明相關事實。
 
 ---
 
@@ -23,6 +21,7 @@
 
 | 檔案 | 用途 |
 |---|---|
+| `UPSTREAM` | 上游 ACK 的分支與 commit，以及內建 KernelSU 的版本 |
 | `patches/` | 第 5 節的四個源碼補丁（第 4 個是選用的 KernelSU 掛勾） |
 | `config/m21.config` | 第 5 節產生的最終 config |
 | `kmi/vmlinux.symvers` | KMI 參考檔，比對 CRC 是否改變 |
@@ -33,10 +32,10 @@
 
 | 環境 | 做什麼 | 文中標示 |
 |---|---|---|
-| **WSL2（CentOS Stream 10）** | 下載韌體、建置 kernel、驗證、打包 | ```` ```bash ```` 區塊 |
+| **WSL2（CentOS Stream 10；其他 Linux 也可以，套件名稱可能不同）** | 下載韌體、建置 kernel、驗證、打包 | ```` ```bash ```` 區塊 |
 | **Windows PowerShell**，安裝 [Android platform-tools](https://developer.android.com/tools/releases/platform-tools)（adb、fastboot） | 透過 USB 操作裝置：備份、暫啟、寫入 | ```` ```powershell ```` 區塊 |
 
-WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執行。WSL 產生的檔案要先複製到 Windows 目錄（見 7.2 節）。
+WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執行。WSL 產生的檔案要先複製到 Windows 目錄（見 7.2 節）。直接用 Linux 主機時，adb 和 fastboot 也可以在 Linux 執行，PowerShell 的輪詢腳本（7.4 節）要自行改寫。
 
 第 5–7 節的手動指令都完整寫在文中，就算沒有 repo 也能建置、打包和寫入。repo 只是把這些步驟自動化，另外提供第 6 節的模組驗證腳本和 KMI 參考檔。
 
@@ -46,23 +45,23 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 項目 | 內容 |
 |---|---|
-| kernel 源碼 | ACK `android13-5.15-2026-12`，commit `b2db35955f70d03f33f643ba1073cb94ea45f1f4`（Linux 5.15.223，KMI generation 8）。本文最初以 `3540cf72`（5.15.220）建置，第 8 節的除錯紀錄都是那個版本 |
+| kernel 源碼 | ACK 開發分支 `android13-5.15`，commit `066e7fc4f2dc86811e84d673b3f9a3955c6c569c`（Linux 5.15.223，KMI generation 8），記錄在 repo 的 `UPSTREAM`。第 8 節的除錯是在較早的 `3540cf72`（5.15.220）上做的，結論同樣適用 |
 | 編譯器 | AOSP prebuilt clang r450784e（clang 14.0.7），與原廠相同 |
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`** |
 | 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
-| 實測版本 | 從 5.15.220 到精簡版＋內建 KernelSU，共 5 輪，見 1.1 節 |
+| 實測結果 | 見 1.1 節 |
 
-### 1.1 實測紀錄
+### 1.1 實測結果
 
-1. **2026-11-23**：`5.15.220-m21-android13-8-g3540cf724bf0-dirty`，只有補丁 ①②。先 `fastboot boot` 驗證，再寫入 `boot_a`，重開機 35 秒進入桌面。沒有補丁 ③，播放/暫停要按兩次。
-2. **2026-12-02**：5.15.223 一般版，同樣缺補丁 ③。
-3. **2026-12-03**：5.15.223 精簡版（見 README），含補丁 ①–③，`5.15.223-m21-android13-8-g59414d894462`，Image SHA-256 `1cec130b…4b43b867`，boot.img SHA-256 `335c5682…9cd8153d`（APatch 修補前）。寫入 `boot_a` 後，播放/暫停按一次就動作。
-4. **2026-12-04**：5.15.223 一般版，含補丁 ①–③，release 字串同上，Image SHA-256 `ae2da14f…da6d7079`，boot.img SHA-256 `999cb249…cbf914d5`（APatch 修補前），搭配原廠 vendor_boot、vendor_dlkm、system_dlkm、vbmeta。
-   - 先 `fastboot boot` 驗證：310 個模組全部載入，Wi-Fi、藍牙、充電、音訊正常，播放/暫停按一次就動作，FiiO Music 播放 DSD64/128/256 正常。
-   - 用 APatch 修補後寫入 `boot_a`，重開機 35 秒進入桌面，root 正常。
-   - 開機時的 6 個 WARNING 都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`）。
-5. **2026-12-05**：精簡版內建 KernelSU v3.3.1，含補丁 ①–④，`5.15.223-m21-android13-8-ga4e29632d82b`，boot.img SHA-256 `43028e8a…3b3c3737`。只寫入 `boot_a`，其他分區沿用重建模組。開機 WARNING 0 個，310 個模組載入；安裝 KernelSU Manager 後 `su` 取得 root。同日再換上第二輪精簡的版本（boot.img SHA-256 `19d2460b…`）：結果相同，Wi-Fi、藍牙、USB、充電、音訊、按鍵與觸控正常。
+| 組合 | 結果 |
+|---|---|
+| 一般版＋原廠模組（補丁 ①–③） | `fastboot boot` 約 30 秒開機完成；寫入 boot 後重開機約 35 秒進入桌面。310 個模組全部載入；觸控、按鍵、耳機輸出、音量、USB adb、充電、Wi‑Fi、藍牙正常，FiiO Music 播放 DSD64/128/256 正常。開機時有 6 個 WARNING，都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`） |
+| 一般版，用 APatch 修補後寫入 | 正常開機，root 正常 |
+| 精簡版＋內建 KernelSU＋重建模組（補丁 ①–④） | 只寫入 boot（其他分區已換成重建模組）。310 個模組載入，開機 WARNING 0 個；Wi‑Fi、藍牙、USB、充電、音訊、按鍵與觸控正常；安裝 KernelSU Manager 後 `su` 取得 root |
+| 少了補丁 ③ | 能正常開機，但播放/暫停要按兩次才會動作 |
+
+**還沒長時間測試**：休眠喚醒、長時間播放。短時間的 DSD 播放與關螢幕後喚醒正常。FW 1.1.1 只做了離線驗證（見 2.4 節）。
 
 ---
 
@@ -70,7 +69,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 項目 | 內容 |
 |---|---|
-| 原廠 kernel | `5.15.41-android13-8-gf7d0984aa5e2-dirty`。基底是 ACK，但 FiiO 有修改：commit `f7d0984aa5e2` 不在 AOSP 公開源碼中 |
+| 原廠 kernel | `5.15.41-android13-8-gf7d0984aa5e2-dirty`（FW 1.1.1：`-g41a5566ef7b6-dirty`，見 2.4 節）。基底是 ACK，但 FiiO 有修改：這些 commit 不在 AOSP 公開源碼中 |
 | boot.img | header v4，只有 kernel（ramdisk 大小 0），cmdline 空白，`os_version 13.0.0`、`os_patch_level 2023-02`，結尾有 AVB hash footer（分區 100,663,296 bytes，algorithm NONE） |
 | 模組分布 | vendor_boot ramdisk 259 個（first-stage 載入清單 87 行）、vendor_dlkm 227 個、system_dlkm 2 個（zram、zsmalloc） |
 | 模組簽章 | vendor 的 486 個 `.ko` 都沒有簽章 |
@@ -80,7 +79,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 項目 | 必須符合？ | 怎麼檢查 | 不符合時 |
 |---|---|---|---|
-| 韌體 FW 1.1.0 | **必須** | `adb shell getprop ro.product.version` | **停止**。原廠模組的 ABI 只對 1.1.0 驗證過；其他版本要先用該版韌體重做第 4、6 節的驗證 |
+| 韌體 FW 1.1.0 或 1.1.1 | **必須** | `adb shell getprop ro.product.version` | **停止**。原廠模組的 ABI 只對 1.1.0、1.1.1 驗證過；其他版本要先用該版韌體重做第 4、6 節的驗證 |
 | bootloader 已解鎖 | **必須** | `fastboot getvar unlocked`，或 `adb shell getprop ro.boot.flash.locked`（0 表示已解鎖） | **停止**。上鎖的 bootloader 不接受未簽章的 boot 映像。解鎖會清除資料，也不在本文範圍內 |
 | A/B 分區 | **必須** | `adb shell getprop ro.boot.slot_suffix` 有值 | 停止，第 7 節的流程是以 A/B 為前提寫的 |
 | 備份用的 root | 建議 | 見 7.3 | 沒有 root 時，改用韌體裡的原廠 boot 作為還原依據（7.3） |
@@ -121,8 +120,17 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 1. **i2c-gpio 驅動**：原廠內建（`soc:i2c_gpio` 綁定 `i2c-gpio`，底下的 `0-0022` fusb302 提供 `extcon1`），config 卻沒有顯示。
 2. **VFS 導出命名空間**：原廠的 `kernel_read`、`kernel_write`、`filp_open` 沒有命名空間；ACK 則放在 `VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver` 下。原廠的 `hynitron_touch.ko` 會用到這些符號，卻沒有宣告匯入，不修正就無法載入。
-3. **模組簽章／PROTECT**：原廠開著 `MODULE_SIG=y` 和 `MODULE_SIG_PROTECT=y`。我們的 kernel 沒有 FiiO 的金鑰，所以直接關閉。
+3. **模組簽章／PROTECT**：原廠開著 `MODULE_SIG=y` 和 `MODULE_SIG_PROTECT=y`。自編的 kernel 沒有 FiiO 的金鑰，所以直接關閉。
 4. **gpio_keys**：原廠改過內建的 `gpio_keys.c`（依原廠 kernel 反組譯還原）。標籤為 `pre_key`、`next_key`、`play_key` 的按鍵狀態要反轉，否則按下時送出放開，播放/暫停要按兩次。另外有 SystemUI 用來實作 HOLD 的 `key_hold`（bit0 開啟，bit1–6 分別擋上一首、下一首、播放/暫停、音量+、音量-、功能鍵），以及對調上下首與音量鍵的 `change_key_code`。
+
+### 2.4 FW 1.1.1 的差異
+
+FW 1.1.1 的 OTA（`M21-update-1.1.1.zip`，build `eng.fiio.20261208`，SHA-256 `6b15cb85…0ee706f1`）和 1.1.0 逐項比對的結果：
+
+- **kernel**：版本字串變成 `5.15.41-android13-8-g41a5566ef7b6-dirty`，config 相同。從兩版 Image 解出 kallsyms（約 152,000 個符號）比對函式大小，只有 `u_audio_iso_complete`（USB 音訊 gadget，M21 當 USB DAC 接電腦時使用）多了 28 bytes：取樣率變更的處理改成只在第一個請求、而且傳輸成功又有資料時才執行。這段是 FiiO 自己加進 `u_audio.c` 的程式碼（例如 `get_freq_from_index`），1.1.0 就有，ACK 沒有，本 kernel 也沒有，所以 1.1.1 不需要對應的 kernel 補丁。也因此，M21 當 USB DAC 時，本 kernel 的行為可能和原廠不同，目前還沒有實測。
+- **boot.img**：header 參數相同；AVB footer 只換了 salt 和 fingerprint（`fiio12080541`），`scripts/pack.sh` 用的是 1.1.1 的值。
+- **模組**：311 個模組名稱、vendor_boot 與 vendor_dlkm 的載入清單和封鎖清單、`modules.dep`、vendor_boot 的 dtb 與 bootconfig 都相同。`compare-vendor-modules.py`（`vendor-modules` 分支）比對結果：305 個相同，6 個有修改：`dwc3_msm`（`dwc3_gadget_run_stop` 變大，多導入 `sched_set_fifo`）、`snd_usb_audio_qmi`、`fiio_charger_manager`、`fiio_gpio_key`、`goodix_gt9xx_ts`、`hynitron_touch`。
+- **相容性**：用 `verify-all-modules.py` 對本 kernel（5.15.223 一般版）的 `vmlinux.symvers` 驗證 1.1.1 的全部 488 個模組檔：0 個錯誤，PASS。唯一的警告和 1.1.0 相同（`btpower` 導入的 `cnss_utils_update_device_type` 沒有版本記錄）。這是靜態檢查，還沒有在跑 1.1.1 的裝置上實測。
 
 ---
 
@@ -152,7 +160,7 @@ curl -fsSL 'https://android.googlesource.com/platform/external/avb/+/refs/heads/
 python3 ~/tools/avbtool.py version     # avbtool 1.3.0
 ```
 
-**本文的 repo**：
+**本文搭配的 repo**：
 
 ```bash
 git clone https://github.com/yodaliu/m21-gki-kernel ~/m21-gki-kernel
@@ -165,8 +173,10 @@ cd ~/m21-gki-kernel                    # 第 6、7 節的 scripts/ 都在這裡�
 
 ```bash
 mkdir -p ~/m21-fw && cd ~/m21-fw
-curl -fL -C - -o M21-update-1.1.0.zip 'https://m21pack.oss-cn-beijing.aliyuncs.com/1.0.9/M21-update-1.1.0.zip'
-unzip -o M21-update-1.1.0.zip payload.bin
+curl -fL -C - -o M21-update-1.1.1.zip 'https://m21pack.oss-cn-beijing.aliyuncs.com/1.1.0/M21-update-1.1.1.zip'
+echo '6b15cb85633794e3f7ca77d706cb91d933789680de567c8b8f0a6c6a0ee706f1  M21-update-1.1.1.zip' | sha256sum -c
+unzip -o M21-update-1.1.1.zip payload.bin
+# FW 1.1.0：https://m21pack.oss-cn-beijing.aliyuncs.com/1.0.9/M21-update-1.1.0.zip
 curl -fL -o pdg.tar.gz https://github.com/ssut/payload-dumper-go/releases/download/1.2.2/payload-dumper-go_1.2.2_linux_amd64.tar.gz
 tar xzf pdg.tar.gz
 ./payload-dumper-go -partitions boot,vendor_boot,vendor_dlkm,system_dlkm,init_boot -o extracted payload.bin
@@ -198,7 +208,7 @@ head -3 m21-kernel-config.txt     # 應出現 "Linux/arm64 5.15.41 Kernel Config
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common b2db35955f70d03f33f643ba1073cb94ea45f1f4
+git fetch --depth 1 https://android.googlesource.com/kernel/common 066e7fc4f2dc86811e84d673b3f9a3955c6c569c
 git checkout -q --detach FETCH_HEAD
 ```
 
@@ -287,7 +297,7 @@ vfs = [s for s in ('kernel_read', 'kernel_write', 'filp_open') if a.get(s, ('', 
 print(f'exports={len(a)} crc_diff={len(crc)} ns_diff={len(ns)} removed={len(rm)} vfs_ns={vfs or "none"}')
 sys.exit(1 if crc or ns or rm or vfs else 0)
 EOF
-# 預期：exports=15477 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
+# 預期：exports=15480 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
 ```
 
 開啟 `I2C_GPIO` 前後實測都是 15,477 個導出，CRC 差異為 0。
@@ -300,8 +310,8 @@ EOF
 
 | root 方案 | root 存在哪裡 | 暫啟或寫入本 kernel 後 |
 |---|---|---|
-| APatch、KernelSU（修補 boot 或 kernel） | boot 分區的 kernel | **root 消失**，除非先用同一個工具修補 `m21-boot.img`（本文實測過 APatch 修補後可正常使用）。用 `KSU=1` 建置的 kernel 已內建 KernelSU，寫入後裝 Manager 即可，不需修補（見 README） |
-| Magisk 修補 init_boot | init_boot 的 ramdisk，本 kernel 不會碰到 | 應該**仍有 root**：本 kernel 沿用分區裡的 init_boot。這點是推論，本文沒有實測 |
+| APatch、KernelSU（修補 boot 或 kernel） | boot 分區的 kernel | **root 消失**，除非先用同一個工具修補 `m21-boot.img`（實測 APatch 修補後可正常使用）。用 `KSU=1` 建置的 kernel 已內建 KernelSU，寫入後裝 Manager 即可，不需修補（見 README） |
+| Magisk 修補 init_boot | init_boot 的 ramdisk，本 kernel 不會碰到 | 應該**仍有 root**：本 kernel 沿用分區裡的 init_boot。這點是推論，沒有實測 |
 
 不論哪種方案，備份都要在暫啟**之前**完成。
 
@@ -330,7 +340,7 @@ python3 ~/tools/avbtool.py add_hash_footer --image ~/m21-boot.img --partition_na
 
 ```bash
 mkdir -p /mnt/c/m21 && cp ~/m21-boot.img ~/m21-fw/extracted/boot.img /mnt/c/m21/
-mv /mnt/c/m21/boot.img /mnt/c/m21/stock-boot-fw1.1.0.img      # 原廠 boot，最後一道還原手段
+mv /mnt/c/m21/boot.img /mnt/c/m21/stock-boot-fw1.1.1.img      # 原廠 boot，最後一道還原手段
 ```
 
 ```powershell
@@ -349,7 +359,7 @@ adb pull /sdcard/Download/boot_a-backup.img
 (Get-Item boot_a-backup.img).Length                          # 應為 100663296
 ```
 
-- **如果沒有 root**：無法備份目前的 boot。這時的還原依據，是 7.2 從韌體解出的原廠 `stock-boot-fw1.1.0.img`。它只適用於裝置正在跑 **FW 1.1.0** 的情況，而且沒有任何 root 修補。
+- **如果沒有 root**：無法備份目前的 boot。這時的還原依據，是 7.2 從韌體解出的原廠 `stock-boot-fw1.1.1.img`。它只適用於裝置正在跑 **FW 1.1.1** 的情況（跑 1.1.0 時，要用 1.1.0 韌體解出的 boot），而且沒有任何 root 修補。
 - **如果原本的 boot 是 APatch 修補過的**：備份檔保留了修補，可以用它還原；但寫入新 kernel 後 root 就會消失。
 
 ### 7.4 暫啟（不寫入任何分區）
@@ -387,7 +397,7 @@ $result
 | `OK (<$expect>)` | 版本完全等於 `$expect`，而且開機完成。實測約 30 秒 | 檢查 `/proc/asound/cards` 有 `bengal-idp-snd-card`、`/proc/modules` 約 310 行；再實際確認觸控、耳機輸出、Wi‑Fi、藍牙，都正常才進入 7.5 |
 | `FELL_BACK (<版本>)` | 跑的不是這次的 kernel：通常是新 kernel 失敗、裝置被重設後回到原本的 kernel（除錯期間約 60–75 秒出現） | 不要寫入。暫啟沒有寫入任何東西，裝置已經在原本的系統，不需要還原 |
 | `BACK_IN_FASTBOOT` | 開機失敗，回到 bootloader | 不要寫入。執行 `fastboot reboot` 回到原本的系統 |
-| `TIMEOUT` | 180 秒內 adb 沒上線，或沒有開機完成；畫面通常停在開機 Logo 或黑畫面 | 長按電源鍵約 20 秒強制重開（本機實測這樣就能回到原本的系統），不要寫入 |
+| `TIMEOUT` | 180 秒內 adb 沒上線，或沒有開機完成；畫面通常停在開機 Logo 或黑畫面 | 長按電源鍵約 20 秒強制重開（實測這樣就能回到原本的系統），不要寫入 |
 
 這些檢查都不需要 root，所以暫啟後沒有 root 也沒關係。
 
@@ -400,9 +410,9 @@ fastboot flash boot_a m21-boot.img       # 只寫入 7.3 已備份的那個 slot
 fastboot reboot
 ```
 
-**slot 和 7.3 不同時，立刻停止，不要寫入。**如果某個 slot 連續多次開機失敗，bootloader 可能自動改用另一個 slot；本專案除錯期間，裝置確實從 `_b` 變成 `_a`。另一個 slot 你沒有備份，上面的韌體版本也可能不同，例如 OTA 只更新了其中一個。這時請：
+**slot 和 7.3 不同時，立刻停止，不要寫入。**如果某個 slot 連續多次開機失敗，bootloader 可能自動改用另一個 slot；第 8 節的除錯期間，裝置就曾從 `_b` 變成 `_a`。另一個 slot 你沒有備份，上面的韌體版本也可能不同，例如 OTA 只更新了其中一個。這時請：
 1. 執行 `fastboot reboot`，讓裝置進入目前 slot 的系統；
-2. 用 `getprop ro.product.version` 確認這個 slot 的韌體是不是 FW 1.1.0。不是就停止，因為本文只驗證過 1.1.0；
+2. 用 `getprop ro.product.version` 確認這個 slot 的韌體是不是 FW 1.1.0 或 1.1.1。不是就停止，因為本文只驗證過這兩版；
 3. 從 7.3 開始，對這個 slot 重新備份、重新暫啟，再寫入。
 
 ### 7.6 還原與救援
@@ -425,7 +435,7 @@ fastboot reboot
 3. **寫回寫入過的那個 slot**：不論 `current-slot` 顯示什麼，都明確指定 `boot_a`：
 
    ```powershell
-   fastboot flash boot_a boot_a-backup.img        # 沒有備份時，用 stock-boot-fw1.1.0.img（只適用於 FW 1.1.0）
+   fastboot flash boot_a boot_a-backup.img        # 沒有備份時，用 stock-boot-fw1.1.1.img（只適用於 FW 1.1.1）
    ```
 
 4. **確保從原本的 slot 開機**
@@ -443,7 +453,9 @@ fastboot reboot
 
 ---
 
-## 8. 除錯過程：從 ACK 5.15.220 到成功開機
+## 8. 除錯紀錄：為什麼需要 `CONFIG_I2C_GPIO=y`
+
+本節記錄第一個自編 kernel（ACK 5.15.220，當時還沒開 `I2C_GPIO`）無法開機時的除錯過程。照第 3–7 節操作不需要讀本節；要移植到其他韌體或其他 kernel 版本、或遇到類似的開機重設時可以參考。
 
 ### 8.1 起點與症狀
 
@@ -460,7 +472,7 @@ fastboot reboot
 | **4-byte 停點**：把某個 kernel 函式的第一條指令（PACIASP）換成 `B .` | 有停住（停在 Logo）＝執行到了這裡；沒停住、自行回原廠＝重設發生在這之前，或走的不是這條路 | 必須有「只差這 4 bytes 的基準映像」做對照；入口處的 SMC→NOP 差分證實了這個方法有效 |
 | **PON 原因**（root 讀原廠 dmesg） | 區分重設來源 | 失敗時和一般 `adb reboot` 一樣是 `PS_HOLD` 加冷開機；長按電源鍵則是 `KPDPWR` 或 `S3` |
 | **`module_blacklist=`**（cmdline） | 二分模組 | first-stage 是嚴格依序載入，只能用順序二分；第二階段可以分組封鎖 |
-| **APatch root + 無線 adb** | 候選 kernel 沒有 USB 時，仍能讀日誌、手動 `insmod` | 每輪需要使用者開啟無線偵錯 |
+| **APatch root + 無線 adb** | 候選 kernel 沒有 USB 時，仍能讀日誌、手動 `insmod` | 每輪都要在裝置上手動開啟無線偵錯 |
 | **kprobe 事件**（`/sys/kernel/tracing`） | 記錄函式呼叫順序 | 重設前最後幾十毫秒的資料會在無線傳輸中遺失 |
 | **修補模組二進位**（`.ko` 函式內放 `B .`） | 在沒有原始碼的模組內二分 | 只適用於手動載入的模組 |
 | **自製除錯模組**（`m21probe`、`m21peek`） | 單步記錄並加延遲；安全讀取模組的私有資料 | 用候選 kernel 的建置樹編譯 |
@@ -517,16 +529,16 @@ fastboot reboot
 
 ## 9. 網路社群發現備註
 
-以下整理自社群資料，**並非全部都在本機實測過**。本機有確認的地方會特別標明。
+以下整理自社群資料，**並非全部都實測過**。在測試機上確認過的地方會特別標明。
 
 ### 9.1 裝置狀態
 
 - **出廠就解鎖 bootloader**：[JM21 實測文章](https://note.com/adotann/n/n50153999ce31)提到「最初からブートローダーがアンロックされた状態で届いた」；M21 的 [Reddit 紀錄](https://www.reddit.com/r/Magisk/comments/1lr33vn/help_rooting_digital_audio_player_fiio_m21/)也顯示 `DEVICE STATE = unlocked`、`SECURE BOOT = no`。
-  - 本機確認：`ro.boot.flash.locked=0`、`verifiedbootstate=orange`。
+  - 測試機確認：`ro.boot.flash.locked=0`、`verifiedbootstate=orange`。
   - 這只代表這台機器，不能推論所有 M21 都是如此。
-- **SELinux permissive**：同一篇 JM21 文章有提到。本機確認也是 Permissive。
-- **ABL 使用 QCT test key**：出自 [iamcheyan/m21-baseos-assessment](https://github.com/iamcheyan/m21-baseos-assessment) 的逆向結論，本機沒有驗證。boot footer 的 fingerprint 雖然是 `dev-keys`，但那是 Android 系統的簽章金鑰，不能拿來證明 bootloader 用的是 test key。
-- **只換 boot 分區時，不需要動 vbmeta/AVB**（本機確認：已實際寫入並開機）。如果要修改 vendor_dlkm 這類使用 hashtree 的分區，仍可能觸發 dm-verity，需要另外處理。
+- **SELinux permissive**：同一篇 JM21 文章有提到。測試機也是 Permissive。
+- **ABL 使用 QCT test key**：出自 [iamcheyan/m21-baseos-assessment](https://github.com/iamcheyan/m21-baseos-assessment) 的逆向結論，沒有驗證。boot footer 的 fingerprint 雖然是 `dev-keys`，但那是 Android 系統的簽章金鑰，不能拿來證明 bootloader 用的是 test key。
+- **只換 boot 分區時，不需要動 vbmeta/AVB**（測試機確認：已實際寫入並開機）。如果要修改 vendor_dlkm 這類使用 hashtree 的分區，仍可能觸發 dm-verity，需要另外處理。
 
 ### 9.2 社群的 root 與刷機路線
 
@@ -537,7 +549,7 @@ fastboot reboot
 
 ### 9.3 kernel 相關
 
-- **GKI 生命週期**：kernel.org 的 5.15 LTS 已在 5.15.227（2026-12-01）結束（2026-12-05 查 kernel.org 的 releases.json）。android13-5.15 的 GKI 之後還會維護多久，資料來源未獨立驗證。本機確認到的最新 release 是 `android13-5.15-2026-12` 分支（5.15.223），以分支而不是 tag 發布；2026 年大約每季一個。`scripts/check-upstream.sh` 會檢查有沒有更新的版本。
+- **GKI 生命週期**：kernel.org 的 5.15 LTS 已經結束，最後一版是 5.15.227；之後由 ACK 自行合併修正。android13-5.15 的 GKI 還會維護多久，沒有找到可靠的來源。ACK 的 release 以分支（`android13-5.15-<年>-<月>`）而不是 tag 發布，大約每季一個；本 repo 用的分支記在 `UPSTREAM`，`scripts/check-upstream.sh` 會檢查有沒有更新的版本。
 - **FiiO 沒有公開 M21 的 kernel 原始碼**。但原廠模組的授權都標示為 GPL v2 或 GPL（`modinfo` 可查證），依 GPL 可以向 FiiO 索取原始碼。
 
 ### 9.4 社群資源

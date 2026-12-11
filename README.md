@@ -1,8 +1,25 @@
 # FiiO M21 GKI kernel
 
-A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13), built from Google's Android Common Kernel `android13-5.15`. It loads all of the stock vendor modules unmodified.
+A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0 and 1.1.1, Android 13), built from Google's Android Common Kernel `android13-5.15`. It loads all of the stock vendor modules unmodified. English: [README_EN.md](README_EN.md)
 
-這個專案從 Google 的 ACK `android13-5.15` 建置 FiiO M21 可用的 kernel。它可以直接替換原廠 boot 分區，原廠的全部驅動模組都能照常載入，不需要任何修改。完整的建置說明與除錯紀錄見 [docs/M21-Kernel-Guide.md](docs/M21-Kernel-Guide.md)。
+這個 repo 為 FiiO M21 建置自訂 kernel。M21 是 FiiO 的 Android 隨身音樂播放器（Snapdragon 680 / SM6225，Android 13）。kernel 從 Google 的 Android Common Kernel（ACK）`android13-5.15` 建置，可以直接替換原廠 boot 分區裡的 kernel，原廠的全部驅動模組不需修改就能照常載入。完整的建置步驟、原理與除錯紀錄見 [docs/M21-Kernel-Guide.md](docs/M21-Kernel-Guide.md)。
+
+## 背景
+
+- **GKI**：Android 13 裝置的 kernel 分成兩部分：通用 kernel 映像（boot 分區）和廠商的驅動模組（vendor_boot、vendor_dlkm、system_dlkm 分區裡的 `.ko`）。只要 kernel 對模組提供的介面不變，就能只換 boot 分區，原廠模組照樣載入。
+- **KMI 與 CRC**：kernel 對模組提供的符號介面叫 KMI。每個導出符號都有一個由型別算出來的 CRC，模組載入時會比對，不符就拒絕載入。本專案每次建置都和 `kmi/` 的參考檔比對，確保 CRC 不變。
+- **原廠 kernel**：FiiO 的 kernel 是 ACK 5.15.41 加上 FiiO 的修改，原始碼沒有公開。本專案改用較新的公開 ACK，用補丁補回 M21 必要的行為（例如按鍵處理），並在 config 開啟原廠實際內建、但 config 沒有顯示的 `i2c-gpio` 驅動。原因見指南第 2、8 節。
+- **分支**：`main` 是 kernel、腳本和文件；`vendor-modules` 從公開原始碼重建原廠模組，精簡版 kernel 需要用到（見「精簡版」）。
+
+## 開始之前
+
+- **風險**：寫入 boot 分區可能讓裝置開不了機。需要已解鎖的 bootloader，並會用 adb 和 fastboot。務必先暫啟（`fastboot boot`，只載入 RAM）確認正常，寫入前先備份原本的 boot 分區；還原步驟見指南 7.6 節。
+- **支援的韌體**：FW 1.1.0 和 1.1.1。其他版本要先用該版韌體重做模組驗證（指南第 4、6 節）。
+- **沒有預先編好的映像**：要自己建置。GitHub Actions 的產物只用來檢查建置（見「建置」），不能拿來刷機。
+- **從哪裡讀起**：
+  - 想建置並刷入：本頁的「需求」「建置」「開機與寫入」，每一步的細節見指南第 3–7 節。
+  - 想了解為什麼要這樣改：指南第 2 節（裝置與原廠的事實）和第 8 節（除錯紀錄）。
+  - 要維護或升級：本頁的「跟進上游」。
 
 ## 內容
 
@@ -18,7 +35,7 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13)
 | `scripts/pack.sh` | 依原廠參數打包成 boot.img（header v4，附 AVB footer） |
 | `scripts/prepare-stock-modules.sh` | 從原廠韌體取出 vendor_boot、vendor_dlkm、system_dlkm 的模組 |
 | `scripts/verify-all-modules.py` | 離線驗證全部原廠模組的相容性（CRC、未解析、重複導出、命名空間、載入順序） |
-| `scripts/test_verify_all_modules.py` | `verify-all-modules.py` 的單元測試（`cd scripts && python3 -m unittest test_verify_all_modules`，共 94 項） |
+| `scripts/test_verify_all_modules.py` | `verify-all-modules.py` 的單元測試（`cd scripts && python3 -m unittest test_verify_all_modules`） |
 | `.github/workflows/build.yml` | GitHub Actions：自動建置四種組合並做 KMI 比對（見「建置」） |
 | `scripts/check-upstream.sh` | 檢查 ACK 和 KernelSU 有沒有比 `UPSTREAM` 更新的版本（`.github/workflows/upstream-check.yml` 每週執行） |
 | `scripts/update-upstream.sh` | 把補丁搬到新的上游 tag 或 commit 上，並更新 `UPSTREAM`、`patches/` 和 config |
@@ -27,10 +44,11 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13)
 
 ## 需求
 
-- Linux 或 WSL2，並安裝 `git make bc bison flex perl python3 openssl-devel elfutils-libelf-devel dwarves cpio lz4 kmod`。
+- Linux 或 WSL2，並安裝 `git make bc bison flex perl python3 openssl-devel elfutils-libelf-devel dwarves cpio lz4 kmod`（套件名稱以 Fedora／CentOS 為例）。
 - AOSP prebuilt clang **r450784e**，放在 `~/toolchains/clang-r450784e`（下載方式見指南第 3 節）。
 - AOSP 的 [mkbootimg](https://android.googlesource.com/platform/system/tools/mkbootimg) 和 [avbtool.py](https://android.googlesource.com/platform/external/avb)，預設路徑為 `~/tools/`。
-- 原廠 FW 1.1.0 的 `payload.bin`，以及從中解出的映像，放在 `~/m21-fw/`（見指南第 4 節）。只有驗證模組時需要。
+- [Android platform-tools](https://developer.android.com/tools/releases/platform-tools)（adb、fastboot），用來暫啟和寫入。用 WSL2 時要在 Windows 端執行，因為 WSL2 預設看不到 USB 裝置。
+- 原廠 FW 1.1.1（或 1.1.0）的 `payload.bin`，以及從中解出的映像，放在 `~/m21-fw/`（見指南第 4 節）。只有驗證模組時需要。1.1.1 和 1.1.0 的差異見指南 2.4 節。
 
 ## 建置
 
@@ -40,7 +58,7 @@ git init -q ~/kernel-common && git -C ~/kernel-common remote add origin "$UPSTRE
 git -C ~/kernel-common fetch --depth 1 origin "$UPSTREAM_COMMIT"
 git -C ~/kernel-common switch -q -c m21 FETCH_HEAD
 
-scripts/build.sh                     # 套用補丁、建置，並和 kmi/ 比對（約 12 分鐘，16 核）
+scripts/build.sh                     # 套用補丁、建置，並和 kmi/ 比對（16 核約 12 分鐘）
 scripts/prepare-stock-modules.sh     # 選用：準備原廠模組
 sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/out-m21/vmlinux.symvers
 scripts/pack.sh                      # 產生 dist/M21-boot-<release>.img
@@ -61,14 +79,26 @@ fastboot getvar current-slot                      # 確認後再寫入對應 slo
 fastboot flash boot_<slot> dist/M21-boot-*.img
 ```
 
+## 驗證狀態
+
+- **一般版，搭配原廠模組**：暫啟與寫入後都能正常開機，載入的模組數和原廠相同（310 個）；觸控、按鍵、耳機輸出、音量、USB adb、充電、Wi-Fi、藍牙與 DSD 播放正常。開機時有 6 個 WARNING，都來自原廠模組；換上 `vendor-modules` 分支修正過的重建模組後為 0 個。
+- **精簡版（含內建 KernelSU），搭配重建模組**：310 個模組載入，開機 WARNING 0 個，上述功能正常，KernelSU 可以取得 root。
+- **FW 1.1.1**：原廠模組對本 kernel 的離線驗證通過，還沒有實機測試。
+- **還沒驗證**：長時間的休眠喚醒與播放；M21 當 USB DAC 接電腦（原廠 kernel 在這部分有 FiiO 自己的修改，本 kernel 沒有，見指南 2.4 節）；SELinux 為 enforcing 的裝置。
+
 ## 跟進上游
 
-建議跟 release 分支（2026 年是每季一個：`android13-5.15-2026-03`、`-06`、`-09`、`-12`，都沒有對應的 tag）。`scripts/check-upstream.sh` 會列出比 `UPSTREAM_REF` 新的 release 分支、目前分支上的新 commit，以及 KernelSU 的新 tag，有更新時 exit 1；`.github/workflows/upstream-check.yml` 每週一自動執行它，有更新時該次執行失敗，GitHub 會寄信通知 repo 擁有者（排程只在預設分支執行，repo 60 天沒有活動時 GitHub 會暫停排程）。kernel.org 的 5.15 LTS 已在 5.15.227（2026-12-01）結束；ACK 之後會自行合併與維護，不要自己把 LTS 版本合進來，以免改變 KMI。
+上游有兩種分支可以跟，`UPSTREAM_REF` 記錄目前跟的是哪一種：
 
-例如出現 `android13-5.15-2027-03` 時：
+- **開發分支 `android13-5.15`**（目前使用）：ACK 每天合入的修正都在這裡，最新，但沒有 release 那樣的整批測試。
+- **release 分支** `android13-5.15-<年>-<月>`：大約每季從開發分支切出一個（月份為 `03`、`06`、`09`、`12`），都沒有對應的 tag。
+
+`scripts/check-upstream.sh` 會列出 `UPSTREAM_REF` 上的新 commit 和 KernelSU 的新 tag；跟 release 分支時，也會列出更新的 release 分支。有更新時 exit 1；`.github/workflows/upstream-check.yml` 每週一自動執行它，有更新時該次執行失敗，GitHub 會寄信通知 repo 擁有者（排程只在預設分支執行，repo 60 天沒有活動時 GitHub 會暫停排程）。kernel.org 的 5.15 LTS 已經結束（最後一版是 5.15.227）；之後由 ACK 自行合併與維護，不要自己把 LTS 版本合進來，以免改變 KMI。
+
+例如要更新到開發分支的最新 commit（或改跟 release 分支時，把參數換成 `android13-5.15-2027-03` 這類名稱）：
 
 ```bash
-scripts/update-upstream.sh android13-5.15-2027-03
+scripts/update-upstream.sh android13-5.15
 #   exit 0：完成；exit 2：config 有變動，請檢查 config/m21.config.new；exit 1：補丁衝突或 KMI generation 改變
 scripts/build.sh                     # KMI 比對必須通過（crc_diff=0、ns_diff=0、removed=0）
 sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/out-m21/vmlinux.symvers
@@ -89,41 +119,40 @@ vendor-modules 分支那邊，依 fragment 的變動重新產生 `vendor/bengal-
 **注意事項**
 - **`KMI_GENERATION` 必須維持 8**。原廠模組是針對 android13-5.15 KMI 8 編譯的；如果 generation 變了，`update-upstream.sh` 會直接停止。
 - 更新後要確認 `CONFIG_I2C_GPIO=y` 還在，並用 root 確認沒有任何裝置停在 `waiting_for_supplier=1`。少了 i2c-gpio，USB 會失效，開機也會被重設（原因見指南第 8 節）。
-- 建置時源碼必須是已 commit 的乾淨狀態，所以版本字串是 `5.15.223-m21-android13-8-g<commit>`，不會帶 `-dirty`。
+- 建置時源碼必須是已 commit 的乾淨狀態，所以版本字串是 `<版本>-m21-android13-8-g<commit>`，不會帶 `-dirty`。
 
 ## 精簡版（slim）
 
 `VARIANT=slim scripts/build.sh` 會在 `m21.config` 上再套用 `config/m21-slim.fragment`：
 
-- 關閉 M21 用不到的功能：HiSilicon／Allwinner 平台、KVM 與 virtio／vhost／vsock、TIPC、IEEE 802.15.4／6LoWPAN、CAN、WireGuard、NFC、`IKHEADERS`、`DEBUG_INFO_BTF`。`Image` 從 46.4 MB 降到 36.4 MB。
-- 第二輪（2026-12-05）再關閉 M21 沒有的硬體：其他 SoC 的 PCIe／UART、ARM 參考平台的 PL011／PL030／PL031／SCPI、PCI 版的 UFS／DWC3／EHCI、PS/2 鍵盤、USB 網卡與攝影機、紅外線接收、特殊 HID 裝置（Nintendo、Steam、Wiimote、Wacom 等）、Broadcom 藍牙。`Image` 再降到 35.4 MB。這一輪不改變任何 CRC（`crc_diff=0`），少掉的 108 個導出符號沒有模組使用，所以已重建的模組不必重編。Android 13 FCM（level 7）要求的 `HID_PLAYSTATION`、`HID_SONY`、`INPUT_JOYSTICK`、`JOYSTICK_XPAD` 保留。
+- 關閉 M21 用不到的功能：HiSilicon／Allwinner 平台、KVM 與 virtio／vhost／vsock、TIPC、IEEE 802.15.4／6LoWPAN、CAN、WireGuard、NFC、`IKHEADERS`、`DEBUG_INFO_BTF`。
+- 關閉 M21 沒有的硬體：其他 SoC 的 PCIe／UART、ARM 參考平台的 PL011／PL030／PL031／SCPI、PCI 版的 UFS／DWC3／EHCI、PS/2 鍵盤、USB 網卡與攝影機、紅外線接收、特殊 HID 裝置（Nintendo、Steam、Wiimote、Wacom 等）、Broadcom 藍牙。這一組不改變任何 CRC，少掉的導出符號也沒有模組使用。Android 13 FCM（level 7）要求的 `HID_PLAYSTATION`、`HID_SONY`、`INPUT_JOYSTICK`、`JOYSTICK_XPAD` 保留。
 - 開機即啟用 Multi-Gen LRU（`CONFIG_LRU_GEN_ENABLED=y`）。
 - 刻意保留：KASAN、KPROBES、KFENCE（模組會匯入它們的符號），以及 Android 13 FCM 要求的 L2TP、PPPOL2TP、PPTP。要再關閉選項時，先對照原廠 system 分區 `/system/etc/vintf/compatibility_matrix.7.xml` 裡 5.15 的 kernel 需求，並確認少掉的導出符號沒有模組使用。
+
+`Image` 從 46.4 MB 降到 35.4 MB；只套用第一組設定時，實測 `MemTotal` 已多出約 9.4 MB。
 
 **原廠模組無法載入精簡版。** 關閉 `DEBUG_INFO_BTF` 會改變 `struct module`，約 9,800 個 KMI 符號的 CRC 隨之改變。vendor_boot、vendor_dlkm、system_dlkm 的模組必須用同樣的選項全部重建（`vendor-modules` 分支，`SLIM=1 scripts/build-vendor-modules.sh`），並寫入對應的 vbmeta。只寫入 boot.img 會開不了機。
 
 ```bash
 VARIANT=slim scripts/build.sh        # 輸出到 ~/out-m21-slim 與 dist-slim/，KMI 和 kmi/vmlinux-slim.symvers 比對
-scripts/pack.sh ~/out-m21-slim/arch/arm64/boot/Image dist-slim/M21-boot-slim.img
+scripts/pack.sh dist-slim/Image      # 產生 dist-slim/M21-boot-<release>.img
 ```
-
-2026-12-03 在 M21 實測（5.15.223，含重建的全部模組）：310 個模組載入、無 BUG／Oops，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常，`MemTotal` 多出約 9.4 MB。2026-12-05 第二輪（含 KernelSU，只換 boot）實測：310 個模組載入、開機 WARNING 0 個，Wi-Fi、藍牙、USB、充電、音訊、按鍵與觸控正常。
 
 ## 內建 KernelSU
 
-`KSU=1 scripts/build.sh` 會把 [KernelSU](https://kernelsu.org) 編進 kernel，不必再用 APatch 修補 boot.img。KernelSU 的版本固定在 `UPSTREAM` 的 `KSU_TAG`／`KSU_COMMIT`（目前 v3.3.1）。補丁 0004 只在 `drivers/kernelsu` 存在時才讀取 KernelSU 的 Kconfig；`build.sh` 在 `KSU=1` 時建立這個連結，否則移除它，所以不開 KernelSU 的建置不受影響。KernelSU 只用 kprobes，不改動任何導出符號，KMI 比對照樣是 `crc_diff=0`，可以和 `VARIANT=slim` 一起用。
+`KSU=1 scripts/build.sh` 會把 [KernelSU](https://kernelsu.org) 編進 kernel，不必再用其他工具修補 boot.img 來取得 root。KernelSU 的版本固定在 `UPSTREAM` 的 `KSU_TAG`／`KSU_COMMIT`。補丁 0004 只在 `drivers/kernelsu` 存在時才讀取 KernelSU 的 Kconfig；`build.sh` 在 `KSU=1` 時建立這個連結，否則移除它，所以不開 KernelSU 的建置不受影響。KernelSU 只用 kprobes，不改動任何導出符號，KMI 比對照樣是 `crc_diff=0`，可以和 `VARIANT=slim` 一起用。
 
 ```bash
-git clone --filter=blob:none https://github.com/tiann/KernelSU.git ~/KernelSU   # 不能用 --depth：版本號是 commit 數
-git -C ~/KernelSU checkout v3.3.1
+. ./UPSTREAM
+git clone --filter=blob:none "$KSU_URL" ~/KernelSU   # 不能用 --depth：版本號是 commit 數
+git -C ~/KernelSU checkout "$KSU_TAG"
 KSU=1 scripts/build.sh                     # 輸出到 ~/out-m21-ksu 與 dist-ksu/
 VARIANT=slim KSU=1 scripts/build.sh        # 精簡版：~/out-m21-slim-ksu 與 dist-slim-ksu/
 scripts/pack.sh dist-ksu/Image
 ```
 
-寫入 boot 後安裝同版本的 KernelSU Manager（GitHub Release 的 `KernelSU_v3.3.1_32680-release.apk`），在 App 裡授權需要 root 的程式。kernel 內建了官方 Manager 的簽章雜湊，只認官方簽署的 App。原本用 APatch 的話，`/data/adb/ap`、`/data/adb/apd` 會留在裝置上，不影響 KernelSU。
-
-2026-12-05 在 M21 實測（精簡版 ＋ KernelSU，搭配重建的全部模組，只換 boot）：開機 WARNING 0 個，310 個模組載入；KernelSU 版本 32680，Manager 被辨識，`su` 取得 `uid=0`（`u:r:ksu:s0`）。
+寫入 boot 後，從 KernelSU 的 GitHub Release 安裝和 `KSU_TAG` 同版本的 KernelSU Manager，在 App 裡授權需要 root 的程式。kernel 內建了官方 Manager 的簽章雜湊，只認官方簽署的 App。原本用 APatch 修補過 boot 的話，`/data/adb/ap`、`/data/adb/apd` 會留在裝置上，不影響 KernelSU。
 
 ## CPU 深度省電（KernelSU 模組）
 
@@ -139,7 +168,7 @@ adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-deep-idle.zip
 
 也可以在 KernelSU Manager 的「模組」頁安裝同一個 zip。要恢復原廠設定，就在 Manager 停用或移除模組，再重開機。
 
-2026-12-07 在 M21 實測（播放 DSD，關螢幕，拔掉 USB，每段 3 分 40 秒，依序為開／關／開）：平均電流 328.7 mA／340.0 mA／325.5 mA，開啟後約少 13 mA（約 4%）；大部分耗電來自 DAC 與耳機放大器，所以省得不多。開啟後試聽 DSD 與高取樣率 PCM，沒有雜音或斷續；重開機後模組自動套用，CPU 正常進入 C3。休眠喚醒、藍牙與 USB DAC 輸出還沒做長時間測試。
+實測（播放 DSD，關螢幕，拔掉 USB，每段 3 分 40 秒，依序為開／關／開）：平均電流 328.7 mA／340.0 mA／325.5 mA，開啟後約少 13 mA（約 4%）；大部分耗電來自 DAC 與耳機放大器，所以省得不多。開啟後試聽 DSD 與高取樣率 PCM，沒有雜音或斷續；重開機後模組自動套用，CPU 正常進入 C3。休眠喚醒、藍牙與 USB DAC 輸出還沒做長時間測試。
 
 ## 授權
 

@@ -2,7 +2,7 @@
 # Move the M21 patches onto a newer ACK commit/tag and refresh patches/, config/ and UPSTREAM.
 #
 # Usage:  scripts/update-upstream.sh <ref> [--accept-config]
-#   <ref>  release branch (recommended, e.g. android13-5.15-2027-03), tag or commit SHA
+#   <ref>  the development branch android13-5.15, a release branch (e.g. android13-5.15-2027-03), a tag or a commit SHA
 #   --accept-config  write the olddefconfig result to config/m21.config instead of stopping for review
 # Environment (optional): SRC (default $HOME/kernel-common), CLANG (default $HOME/toolchains/clang-r450784e)
 #

@@ -1,19 +1,17 @@
-# A Custom GKI Kernel for the FiiO M21: A Complete Record of Building, Verification, and Debugging
+# A Custom GKI Kernel for the FiiO M21: Building, Verification and Debugging
 
-> Author: Claude Opus 5.5
-> Date: 2026-11-23
-> Applies to: FiiO M21 (Snapdragon 680 / SM6225), firmware FW 1.1.0 (Android 13)
+> Applies to: FiiO M21 (Snapdragon 680 / SM6225), firmware FW 1.1.0 and 1.1.1 (Android 13)
 
-This document explains how to build a kernel from publicly available Android Common Kernel (ACK) source that boots properly on the FiiO M21 and is compatible with all stock driver modules. The second half provides a complete record of debugging this kernel from “unable to boot” to “booting into Android normally,” including the methods used and the evidence behind each step.
+This document explains how to build a kernel from publicly available Android Common Kernel (ACK) source that boots properly on the FiiO M21 and is compatible with all stock driver modules.
 
-**First verification (2026-11-23)**: The kernel built according to this document first booted on the device using `fastboot boot`, with the following results:
-- `boot_completed=1` within 29 seconds;
-- The home screen, touchscreen, headphone output, volume control, and USB adb all work normally;
-- The number of modules actually loaded is the same as with the stock kernel: 310 (only the counts were compared; see Section 2.3).
+**Structure**
+- Sections 0–1: companion files, environments and a summary of conclusions.
+- Section 2: facts about the device and the stock firmware, and how this kernel differs from stock.
+- Sections 3–7: the procedure: environment, stock materials, building, verification, packaging, backup, temporary boot, flashing and restoring.
+- Section 8: the debugging record, which explains why `CONFIG_I2C_GPIO=y` is required and the methods used.
+- Section 9: notes from the community.
 
-It was then flashed to the boot partition of slot `_a`, after backing up the original boot partition, and Wi‑Fi connectivity and Bluetooth pairing and connectivity were also confirmed to work normally. Later builds, including the slim variant and built-in KernelSU, were tested as listed in Section 1.1.
-
-**Not yet tested over a long period**: Suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off have passed (see Section 1.1 and `vendor/BUGS_EN.md` on the `vendor-modules` branch).
+**Background needed**: you should know the Linux shell, git, adb and fastboot, and what bootloader unlocking and A/B partitions are. No prior knowledge of the M21 or of kernel development is assumed; Section 2 covers the relevant facts.
 
 ---
 
@@ -23,6 +21,7 @@ This document accompanies the **`m21-gki-kernel`** repository: <https://github.c
 
 | File | Purpose |
 |---|---|
+| `UPSTREAM` | The upstream ACK branch and commit, and the built-in KernelSU version |
 | `patches/` | The four source patches in Section 5 (the fourth is an optional hook for built-in KernelSU) |
 | `config/m21.config` | The final config produced in Section 5 |
 | `kmi/vmlinux.symvers` | KMI reference file for checking whether CRCs have changed |
@@ -33,10 +32,10 @@ Commands in this document run in two environments:
 
 | Environment | Tasks | Notation in this document |
 |---|---|---|
-| **WSL2 (CentOS Stream 10)** | Download firmware, build the kernel, verify, and package | ```` ```bash ```` blocks |
+| **WSL2 (CentOS Stream 10; other Linux distributions work too, package names may differ)** | Download firmware, build the kernel, verify, and package | ```` ```bash ```` blocks |
 | **Windows PowerShell**, with [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb, fastboot) installed | Operate the device over USB: back up, temporarily boot, and flash | ```` ```powershell ```` blocks |
 
-WSL2 cannot see USB devices by default, so adb and fastboot are always run on Windows. Files generated in WSL must first be copied to a Windows directory (see Section 7.2).
+WSL2 cannot see USB devices by default, so adb and fastboot are always run on Windows. Files generated in WSL must first be copied to a Windows directory (see Section 7.2). On a native Linux host, adb and fastboot can run on Linux as well; the PowerShell polling script in 7.4 then needs rewriting.
 
 All manual commands for Sections 5–7 are included in full, so you can build, package, and flash without the repository. The repository simply automates these steps and additionally provides the module verification scripts and KMI reference file for Section 6.
 
@@ -46,23 +45,23 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 | Item | Details |
 |---|---|
-| Kernel source | ACK `android13-5.15-2026-12`, commit `b2db35955f70d03f33f643ba1073cb94ea45f1f4` (Linux 5.15.223, KMI generation 8). This document was first built on `3540cf72` (5.15.220); the debugging record in Section 8 is from that version |
+| Kernel source | ACK development branch `android13-5.15`, commit `066e7fc4f2dc86811e84d673b3f9a3955c6c569c` (Linux 5.15.223, KMI generation 8), recorded in the repository's `UPSTREAM`. The debugging in Section 8 was done on the earlier `3540cf72` (5.15.220); its conclusions still apply |
 | Compiler | AOSP prebuilt clang r450784e (clang 14.0.7), the same as stock |
 | Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled** |
 | Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU |
 | Key finding | The stock kernel has the `i2c-gpio` driver built in, but the stock `/proc/config.gz` shows `# CONFIG_I2C_GPIO is not set`. Without this driver, both USB/charging failures and resets during boot occur; see Section 8 |
-| Tested builds | Five rounds, from 5.15.220 to slim with built-in KernelSU; see Section 1.1 |
+| Test results | See Section 1.1 |
 
-### 1.1 Test Record
+### 1.1 Test Results
 
-1. **2026-11-23**: `5.15.220-m21-android13-8-g3540cf724bf0-dirty`, patches ① and ② only. Verified with `fastboot boot`, then flashed to `boot_a`; the home screen appeared 35 seconds after reboot. Without patch ③, play/pause needed two presses.
-2. **2026-12-02**: the regular 5.15.223 build, also without patch ③.
-3. **2026-12-03**: the 5.15.223 slim build (see the README) with patches ①–③, `5.15.223-m21-android13-8-g59414d894462`, Image SHA-256 `1cec130b…4b43b867`, boot.img SHA-256 `335c5682…9cd8153d` (before APatch). Flashed to `boot_a`; play/pause works with one press.
-4. **2026-12-04**: the regular 5.15.223 build with patches ①–③, same release string, Image SHA-256 `ae2da14f…da6d7079`, boot.img SHA-256 `999cb249…cbf914d5` (before APatch), with the stock vendor_boot, vendor_dlkm, system_dlkm and vbmeta.
-   - Verified with `fastboot boot` first: all 310 modules loaded; Wi-Fi, Bluetooth, charging and audio work; play/pause works with one press; FiiO Music plays DSD64/128/256.
-   - After APatch it was flashed to `boot_a`; the home screen appeared 35 seconds after reboot and root works.
-   - The 6 boot-time WARNINGs all come from stock modules (3 in `fiio_underlay_modules`, plus `goodix_gt9xx_ts`, `sched_walt` and `msm_kgsl`); with the fixed rebuilt modules from the `vendor-modules` branch there are none (see `vendor/BUGS_EN.md` on that branch).
-5. **2026-12-05**: slim with KernelSU v3.3.1 built in, patches ①–④, `5.15.223-m21-android13-8-ga4e29632d82b`, boot.img SHA-256 `43028e8a…3b3c3737`. Written to `boot_a` only; the other partitions keep the rebuilt modules. 0 boot WARNINGs, 310 modules loaded; after installing the KernelSU Manager, `su` gives root. The second slim round was flashed the same day (boot.img SHA-256 `19d2460b…`): same result, and Wi-Fi, Bluetooth, USB, charging, audio, the keys and touch work.
+| Combination | Result |
+|---|---|
+| Regular kernel + stock modules (patches ①–③) | `fastboot boot` completes boot in about 30 seconds; after flashing boot, the home screen appears about 35 seconds after a reboot. All 310 modules load; touch, keys, headphone output, volume, USB adb, charging, Wi‑Fi and Bluetooth work, and FiiO Music plays DSD64/128/256. There are 6 boot-time WARNINGs, all from stock modules (3 in `fiio_underlay_modules`, plus `goodix_gt9xx_ts`, `sched_walt` and `msm_kgsl`); with the fixed rebuilt modules from the `vendor-modules` branch there are none (see `vendor/BUGS_EN.md` on that branch) |
+| Regular kernel, patched with APatch and flashed | Boots normally; root works |
+| Slim kernel + built-in KernelSU + rebuilt modules (patches ①–④) | Only boot is flashed (the other partitions already hold the rebuilt modules). 310 modules load, 0 boot WARNINGs; Wi‑Fi, Bluetooth, USB, charging, audio, the keys and touch work; after installing the KernelSU Manager, `su` gives root |
+| Without patch ③ | Boots normally, but play/pause needs two presses |
+
+**Not yet tested over a long period**: suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off pass. FW 1.1.1 has had the offline verification only (see Section 2.4).
 
 ---
 
@@ -70,7 +69,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 | Item | Details |
 |---|---|
-| Stock kernel | `5.15.41-android13-8-gf7d0984aa5e2-dirty`. Based on ACK, but modified by FiiO: commit `f7d0984aa5e2` is not in the public AOSP source |
+| Stock kernel | `5.15.41-android13-8-gf7d0984aa5e2-dirty` (FW 1.1.1: `-g41a5566ef7b6-dirty`, see Section 2.4). Based on ACK, but modified by FiiO: these commits are not in the public AOSP source |
 | boot.img | Header v4, kernel only (ramdisk size 0), empty cmdline, `os_version 13.0.0`, `os_patch_level 2023-02`, with an AVB hash footer at the end (partition 100,663,296 bytes, algorithm NONE) |
 | Module distribution | 259 in the vendor_boot ramdisk (87 lines in the first-stage load list), 227 in vendor_dlkm, 2 in system_dlkm (zram, zsmalloc) |
 | Module signatures | All 486 vendor `.ko` files are unsigned |
@@ -80,7 +79,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 | Item | Required? | How to check | If not satisfied |
 |---|---|---|---|
-| Firmware FW 1.1.0 | **Required** | `adb shell getprop ro.product.version` | **Stop**. The stock module ABI has only been verified for 1.1.0; for other versions, first repeat the verification in Sections 4 and 6 using that firmware version |
+| Firmware FW 1.1.0 or 1.1.1 | **Required** | `adb shell getprop ro.product.version` | **Stop**. The stock module ABI has only been verified for 1.1.0 and 1.1.1; for other versions, first repeat the verification in Sections 4 and 6 using that firmware version |
 | Unlocked bootloader | **Required** | `fastboot getvar unlocked`, or `adb shell getprop ro.boot.flash.locked` (0 means unlocked) | **Stop**. A locked bootloader does not accept unsigned boot images. Unlocking erases data and is outside the scope of this document |
 | A/B partitions | **Required** | `adb shell getprop ro.boot.slot_suffix` returns a value | Stop; the procedure in Section 7 assumes A/B |
 | Root for backup | Recommended | See 7.3 | Without root, use the stock boot image from the firmware as the restoration source instead (7.3) |
@@ -121,8 +120,17 @@ Thus, “all modules are compatible” means that all 488 files passed static AB
 
 1. **i2c-gpio driver**: Built into stock (`soc:i2c_gpio` binds to `i2c-gpio`, with the `0-0022` fusb302 beneath it providing `extcon1`), yet not reflected in the config.
 2. **VFS export namespaces**: Stock `kernel_read`, `kernel_write`, and `filp_open` have no namespace; ACK places them under `VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver`. The stock `hynitron_touch.ko` uses these symbols but does not declare the import, so it cannot load unless this is fixed.
-3. **Module signatures / PROTECT**: Stock enables `MODULE_SIG=y` and `MODULE_SIG_PROTECT=y`. We do not have FiiO's key for our kernel, so these are simply disabled.
+3. **Module signatures / PROTECT**: Stock enables `MODULE_SIG=y` and `MODULE_SIG_PROTECT=y`. A self-built kernel does not have FiiO's key, so these are simply disabled.
 4. **gpio_keys**: Stock modifies the built-in `gpio_keys.c` (restored from the stock kernel's disassembly). The buttons labelled `pre_key`, `next_key` and `play_key` need their state inverted; otherwise a press is reported as a release and play/pause needs two presses. It also adds `key_hold`, which SystemUI uses for HOLD (bit 0 turns it on, bits 1-6 block previous, next, play/pause, volume up, volume down and the function key), and `change_key_code`, which swaps previous/next and volume up/down.
+
+### 2.4 What Changed in FW 1.1.1
+
+The FW 1.1.1 OTA (`M21-update-1.1.1.zip`, build `eng.fiio.20261208`, SHA-256 `6b15cb85…0ee706f1`) was compared with 1.1.0 item by item, with these results:
+
+- **Kernel**: the version string is now `5.15.41-android13-8-g41a5566ef7b6-dirty`; the config is the same. Comparing function sizes from the kallsyms of both Images (about 152,000 symbols) shows only one change: `u_audio_iso_complete` (the USB audio gadget, used when the M21 is a USB DAC for a computer) grew by 28 bytes, so that the sample-rate change is handled only on the first request, and only when the transfer succeeded and carried data. That code is FiiO's own addition to `u_audio.c` (for example `get_freq_from_index`). It is already in 1.1.0, but not in ACK or in this kernel, so 1.1.1 needs no matching kernel patch. It also means that this kernel may behave differently from stock when the M21 is a USB DAC; that has not been tested yet.
+- **boot.img**: the header arguments are the same; only the salt and the fingerprint (`fiio12080541`) in the AVB footer changed, and `scripts/pack.sh` uses the 1.1.1 values.
+- **Modules**: the 311 module names, the vendor_boot and vendor_dlkm load lists and blocklists, `modules.dep`, and the vendor_boot dtb and bootconfig are all the same. `compare-vendor-modules.py` (on the `vendor-modules` branch) finds 305 identical modules and 6 changed ones: `dwc3_msm` (`dwc3_gadget_run_stop` grew and it also imports `sched_set_fifo`), `snd_usb_audio_qmi`, `fiio_charger_manager`, `fiio_gpio_key`, `goodix_gt9xx_ts` and `hynitron_touch`.
+- **Compatibility**: `verify-all-modules.py` checks all 488 module files of 1.1.1 against the `vmlinux.symvers` of this kernel (regular 5.15.223): 0 errors, PASS. The only warning is the same as on 1.1.0 (`btpower` imports `cnss_utils_update_device_type` without a version record). This is a static check; it has not been tested on a device running 1.1.1 yet.
 
 ---
 
@@ -152,7 +160,7 @@ curl -fsSL 'https://android.googlesource.com/platform/external/avb/+/refs/heads/
 python3 ~/tools/avbtool.py version     # avbtool 1.3.0
 ```
 
-**This document's repository**:
+**The companion repository**:
 
 ```bash
 git clone https://github.com/yodaliu/m21-gki-kernel ~/m21-gki-kernel
@@ -165,8 +173,10 @@ cd ~/m21-gki-kernel                    # Run the scripts/ commands in Sections 6
 
 ```bash
 mkdir -p ~/m21-fw && cd ~/m21-fw
-curl -fL -C - -o M21-update-1.1.0.zip 'https://m21pack.oss-cn-beijing.aliyuncs.com/1.0.9/M21-update-1.1.0.zip'
-unzip -o M21-update-1.1.0.zip payload.bin
+curl -fL -C - -o M21-update-1.1.1.zip 'https://m21pack.oss-cn-beijing.aliyuncs.com/1.1.0/M21-update-1.1.1.zip'
+echo '6b15cb85633794e3f7ca77d706cb91d933789680de567c8b8f0a6c6a0ee706f1  M21-update-1.1.1.zip' | sha256sum -c
+unzip -o M21-update-1.1.1.zip payload.bin
+# FW 1.1.0: https://m21pack.oss-cn-beijing.aliyuncs.com/1.0.9/M21-update-1.1.0.zip
 curl -fL -o pdg.tar.gz https://github.com/ssut/payload-dumper-go/releases/download/1.2.2/payload-dumper-go_1.2.2_linux_amd64.tar.gz
 tar xzf pdg.tar.gz
 ./payload-dumper-go -partitions boot,vendor_boot,vendor_dlkm,system_dlkm,init_boot -o extracted payload.bin
@@ -198,7 +208,7 @@ Two other ways to obtain it produce exactly the same result:
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common b2db35955f70d03f33f643ba1073cb94ea45f1f4
+git fetch --depth 1 https://android.googlesource.com/kernel/common 066e7fc4f2dc86811e84d673b3f9a3955c6c569c
 git checkout -q --detach FETCH_HEAD
 ```
 
@@ -287,7 +297,7 @@ vfs = [s for s in ('kernel_read', 'kernel_write', 'filp_open') if a.get(s, ('', 
 print(f'exports={len(a)} crc_diff={len(crc)} ns_diff={len(ns)} removed={len(rm)} vfs_ns={vfs or "none"}')
 sys.exit(1 if crc or ns or rm or vfs else 0)
 EOF
-# Expected: exports=15477 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
+# Expected: exports=15480 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
 ```
 
 Actual testing found 15,477 exports both before and after enabling `I2C_GPIO`, with 0 CRC differences.
@@ -300,8 +310,8 @@ Actual testing found 15,477 exports both before and after enabling `I2C_GPIO`, w
 
 | Root method | Where root resides | After temporarily booting or flashing this kernel |
 |---|---|---|
-| APatch, KernelSU (patch boot or the kernel) | The kernel in the boot partition | **Root is lost** unless you first patch `m21-boot.img` with the same tool (this document's tests confirmed that it works normally after APatch patching). A kernel built with `KSU=1` has KernelSU built in: flash it and install the Manager, no patching needed (see the README) |
-| Magisk patching init_boot | The ramdisk in init_boot, which this kernel does not touch | Root **should remain available**: this kernel reuses init_boot on the device's partition. This is an inference, not tested in this document |
+| APatch, KernelSU (patch boot or the kernel) | The kernel in the boot partition | **Root is lost** unless you first patch `m21-boot.img` with the same tool (tested: it works normally after APatch patching). A kernel built with `KSU=1` has KernelSU built in: flash it and install the Manager, no patching needed (see the README) |
+| Magisk patching init_boot | The ramdisk in init_boot, which this kernel does not touch | Root **should remain available**: this kernel reuses init_boot on the device's partition. This is an inference, not tested |
 
 Regardless of the method, complete the backup **before** the temporary boot.
 
@@ -330,7 +340,7 @@ In WSL, copy the images to a Windows working directory. Run all subsequent Power
 
 ```bash
 mkdir -p /mnt/c/m21 && cp ~/m21-boot.img ~/m21-fw/extracted/boot.img /mnt/c/m21/
-mv /mnt/c/m21/boot.img /mnt/c/m21/stock-boot-fw1.1.0.img      # Stock boot, the last-resort restoration image
+mv /mnt/c/m21/boot.img /mnt/c/m21/stock-boot-fw1.1.1.img      # Stock boot, the last-resort restoration image
 ```
 
 ```powershell
@@ -349,7 +359,7 @@ adb pull /sdcard/Download/boot_a-backup.img
 (Get-Item boot_a-backup.img).Length                          # Should be 100663296
 ```
 
-- **Without root**: You cannot back up the current boot. The restoration source is then the stock `stock-boot-fw1.1.0.img` extracted from the firmware in 7.2. It applies only when the device is running **FW 1.1.0**, and the image itself contains no root patches.
+- **Without root**: You cannot back up the current boot. The restoration source is then the stock `stock-boot-fw1.1.1.img` extracted from the firmware in 7.2. It applies only when the device is running **FW 1.1.1** (on 1.1.0, use the boot extracted from the 1.1.0 firmware), and the image itself contains no root patches.
 - **If the original boot was patched with APatch**: The backup retains the patch and can be used for restoration; however, flashing the new kernel will remove root.
 
 ### 7.4 Temporary Boot (Without Writing Any Partition)
@@ -387,7 +397,7 @@ The result is `OK` only if the version string **exactly equals** `$expect` and `
 | `OK (<$expect>)` | The version exactly equals `$expect`, and boot is complete. About 30 seconds in testing | Check that `/proc/asound/cards` contains `bengal-idp-snd-card` and `/proc/modules` has about 310 lines; then actually confirm that touch, headphone output, Wi‑Fi, and Bluetooth all work before proceeding to 7.5 |
 | `FELL_BACK (<version>)` | This build's kernel is not running: usually the new kernel failed and the device reset back to the original kernel (observed after about 60–75 seconds during debugging) | Do not flash. Temporary boot wrote nothing; the device is already in the original system, so no restoration is needed |
 | `BACK_IN_FASTBOOT` | Boot failed and returned to the bootloader | Do not flash. Run `fastboot reboot` to return to the original system |
-| `TIMEOUT` | adb did not come online or boot did not complete within 180 seconds; the screen usually remains on the boot logo or goes black | Hold the power button for about 20 seconds to force a reboot (confirmed on this device to return to the original system); do not flash |
+| `TIMEOUT` | adb did not come online or boot did not complete within 180 seconds; the screen usually remains on the boot logo or goes black | Hold the power button for about 20 seconds to force a reboot (tested: this returns to the original system); do not flash |
 
 None of these checks requires root, so losing root after temporary boot is not a problem.
 
@@ -400,9 +410,9 @@ fastboot flash boot_a m21-boot.img       # Flash only the slot backed up in 7.3
 fastboot reboot
 ```
 
-**If the slot differs from 7.3, stop immediately and do not flash.** After repeated boot failures on one slot, the bootloader may automatically switch to the other; during this project's debugging, the device did in fact change from `_b` to `_a`. You have not backed up the other slot, and its firmware version may differ—for example, an OTA may have updated only one slot. In that case:
+**If the slot differs from 7.3, stop immediately and do not flash.** After repeated boot failures on one slot, the bootloader may automatically switch to the other; during the debugging in Section 8, the device did change from `_b` to `_a`. You have not backed up the other slot, and its firmware version may differ—for example, an OTA may have updated only one slot. In that case:
 1. Run `fastboot reboot` to boot the system on the current slot;
-2. Use `getprop ro.product.version` to confirm that this slot's firmware is FW 1.1.0. If not, stop, because this document has only verified 1.1.0;
+2. Use `getprop ro.product.version` to confirm that this slot's firmware is FW 1.1.0 or 1.1.1. If not, stop, because this document has only verified those two;
 3. Start again from 7.3: back up this slot, repeat the temporary boot, and only then flash.
 
 ### 7.6 Restoration and Recovery
@@ -425,7 +435,7 @@ The following example assumes “backed up `_a` in 7.3 and flashed `boot_a` in 7
 3. **Write back to the slot you flashed**: Explicitly specify `boot_a`, regardless of what `current-slot` shows:
 
    ```powershell
-   fastboot flash boot_a boot_a-backup.img        # Without a backup, use stock-boot-fw1.1.0.img (FW 1.1.0 only)
+   fastboot flash boot_a boot_a-backup.img        # Without a backup, use stock-boot-fw1.1.1.img (FW 1.1.1 only)
    ```
 
 4. **Ensure that the device boots from the original slot**
@@ -443,7 +453,9 @@ The following example assumes “backed up `_a` in 7.3 and flashed `boot_a` in 7
 
 ---
 
-## 8. Debugging: From ACK 5.15.220 to a Successful Boot
+## 8. Debugging Record: Why `CONFIG_I2C_GPIO=y` Is Needed
+
+This section records how the first self-built kernel (ACK 5.15.220, before `I2C_GPIO` was enabled) failed to boot and how the cause was found. Following Sections 3–7 does not require reading it; it helps when porting to other firmware or kernel versions, or when facing a similar reset during boot.
 
 ### 8.1 Starting Point and Symptoms
 
@@ -460,7 +472,7 @@ The entire debugging process involved 58 rounds of temporary boots, with no flas
 | **4-byte halt point**: Replace a kernel function's first instruction (PACIASP) with `B .` | If it halts (stays at the logo), execution reached this point; if it does not halt and returns to stock by itself, the reset occurred earlier or execution followed a different path | Requires comparison with a “baseline image differing by only these 4 bytes”; the SMC→NOP difference at entry confirmed that this method works |
 | **PON reason** (read stock dmesg with root) | Distinguish reset sources | Failures show `PS_HOLD` plus a cold boot, just like a normal `adb reboot`; a long press of the power button shows `KPDPWR` or `S3` |
 | **`module_blacklist=`** (cmdline) | Bisect modules | First-stage loading is strictly sequential, so only order-based bisection is possible; second-stage modules can be blocked in groups |
-| **APatch root + wireless adb** | Read logs and manually `insmod` even when the candidate kernel has no USB | Requires the user to enable wireless debugging each round |
+| **APatch root + wireless adb** | Read logs and manually `insmod` even when the candidate kernel has no USB | Wireless debugging has to be turned on by hand on the device each round |
 | **kprobe events** (`/sys/kernel/tracing`) | Record function call order | Data from the last few tens of milliseconds before reset is lost during wireless transmission |
 | **Patch module binaries** (put `B .` inside `.ko` functions) | Bisect inside modules without source code | Only applicable to manually loaded modules |
 | **Custom debugging modules** (`m21probe`, `m21peek`) | Log step by step and add delays; safely read private module data | Compile using the candidate kernel's build tree |
@@ -517,16 +529,16 @@ Each step is labeled with its evidence level: **[Measured]** directly observed o
 
 ## 9. Notes on Online Community Findings
 
-The following is compiled from community sources, and **not all of it has been tested on this device**. Items confirmed on this device are explicitly marked.
+The following is compiled from community sources, and **not all of it has been tested**. Items confirmed on the test device are explicitly marked.
 
 ### 9.1 Device State
 
 - **Bootloader unlocked out of the box**: A [JM21 hands-on article](https://note.com/adotann/n/n50153999ce31) states that “it arrived with the bootloader already unlocked”; an M21 [Reddit record](https://www.reddit.com/r/Magisk/comments/1lr33vn/help_rooting_digital_audio_player_fiio_m21/) also shows `DEVICE STATE = unlocked` and `SECURE BOOT = no`.
-  - Confirmed on this device: `ro.boot.flash.locked=0`, `verifiedbootstate=orange`.
-  - This only describes this particular device; it cannot be generalized to all M21 units.
-- **SELinux permissive**: Mentioned in the same JM21 article. This device was also confirmed to be Permissive.
-- **ABL uses a QCT test key**: A reverse-engineering conclusion from [iamcheyan/m21-baseos-assessment](https://github.com/iamcheyan/m21-baseos-assessment), not verified on this device. Although the boot footer's fingerprint says `dev-keys`, that refers to the Android system signing key and does not prove that the bootloader uses a test key.
-- **When replacing only the boot partition, vbmeta/AVB does not need to be changed** (confirmed on this device: actually flashed and booted). Modifying a hashtree-protected partition such as vendor_dlkm may still trigger dm-verity and requires separate handling.
+  - Confirmed on the test device: `ro.boot.flash.locked=0`, `verifiedbootstate=orange`.
+  - This only describes that particular device; it cannot be generalized to all M21 units.
+- **SELinux permissive**: Mentioned in the same JM21 article. The test device is also Permissive.
+- **ABL uses a QCT test key**: A reverse-engineering conclusion from [iamcheyan/m21-baseos-assessment](https://github.com/iamcheyan/m21-baseos-assessment), not verified. Although the boot footer's fingerprint says `dev-keys`, that refers to the Android system signing key and does not prove that the bootloader uses a test key.
+- **When replacing only the boot partition, vbmeta/AVB does not need to be changed** (confirmed on the test device: actually flashed and booted). Modifying a hashtree-protected partition such as vendor_dlkm may still trigger dm-verity and requires separate handling.
 
 ### 9.2 Community Rooting and Flashing Approaches
 
@@ -537,7 +549,7 @@ The following is compiled from community sources, and **not all of it has been t
 
 ### 9.3 Kernel-Related Notes
 
-- **GKI lifecycle**: The kernel.org 5.15 LTS ended with 5.15.227 (2026-12-01), per kernel.org's releases.json checked on 2026-12-05. How long android13-5.15 GKI will be maintained has not been independently verified. The latest release confirmed here is the `android13-5.15-2026-12` branch (5.15.223), released as a branch rather than a tag; in 2026 there was about one per quarter. `scripts/check-upstream.sh` checks for newer ones.
+- **GKI lifecycle**: the kernel.org 5.15 LTS has ended; its last release is 5.15.227, and ACK merges fixes on its own from here on. No reliable source says how long android13-5.15 GKI will be maintained. ACK releases are published as branches (`android13-5.15-<year>-<month>`) rather than tags, about one per quarter; the branch this repository uses is recorded in `UPSTREAM`, and `scripts/check-upstream.sh` checks for newer ones.
 - **FiiO has not published the M21 kernel source**. However, the stock modules are all labeled GPL v2 or GPL (`modinfo` can verify this); under the GPL, you can request source code from FiiO.
 
 ### 9.4 Community Resources
