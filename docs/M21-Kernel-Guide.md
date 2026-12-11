@@ -45,7 +45,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 項目 | 內容 |
 |---|---|
-| kernel 源碼 | ACK `android13-5.15-2026-12`，commit `b2db35955f70d03f33f643ba1073cb94ea45f1f4`（Linux 5.15.223，KMI generation 8），記錄在 repo 的 `UPSTREAM`。第 8 節的除錯是在較早的 `3540cf72`（5.15.220）上做的，結論同樣適用 |
+| kernel 源碼 | ACK 開發分支 `android13-5.15`，commit `066e7fc4f2dc86811e84d673b3f9a3955c6c569c`（Linux 5.15.223，KMI generation 8），記錄在 repo 的 `UPSTREAM`。第 8 節的除錯是在較早的 `3540cf72`（5.15.220）上做的，結論同樣適用 |
 | 編譯器 | AOSP prebuilt clang r450784e（clang 14.0.7），與原廠相同 |
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`** |
 | 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 |
@@ -208,7 +208,7 @@ head -3 m21-kernel-config.txt     # 應出現 "Linux/arm64 5.15.41 Kernel Config
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common b2db35955f70d03f33f643ba1073cb94ea45f1f4
+git fetch --depth 1 https://android.googlesource.com/kernel/common 066e7fc4f2dc86811e84d673b3f9a3955c6c569c
 git checkout -q --detach FETCH_HEAD
 ```
 
@@ -297,7 +297,7 @@ vfs = [s for s in ('kernel_read', 'kernel_write', 'filp_open') if a.get(s, ('', 
 print(f'exports={len(a)} crc_diff={len(crc)} ns_diff={len(ns)} removed={len(rm)} vfs_ns={vfs or "none"}')
 sys.exit(1 if crc or ns or rm or vfs else 0)
 EOF
-# 預期：exports=15477 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
+# 預期：exports=15480 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
 ```
 
 開啟 `I2C_GPIO` 前後實測都是 15,477 個導出，CRC 差異為 0。

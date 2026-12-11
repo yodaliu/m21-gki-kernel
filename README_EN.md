@@ -87,12 +87,17 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 
 ## Tracking Upstream
 
-Following the release branches is recommended: there is about one per quarter, named `android13-5.15-<year>-<month>` (months `03`, `06`, `09`, `12`), none with a matching tag. `scripts/check-upstream.sh` lists release branches newer than `UPSTREAM_REF`, new commits on the current branch, and new KernelSU tags, and exits 1 when there is an update; `.github/workflows/upstream-check.yml` runs it every Monday, and a run with an update fails, so GitHub e-mails the repository owner (scheduled runs use the default branch only, and GitHub pauses them after 60 days without repository activity). The kernel.org 5.15 LTS has ended (its last release is 5.15.227); ACK merges and maintains it from here on, so do not merge LTS releases yourself, as that can change the KMI.
+There are two kinds of upstream branch to follow; `UPSTREAM_REF` records which one is in use:
 
-For example, when `android13-5.15-2027-03` appears:
+- **The development branch `android13-5.15`** (in use): every fix ACK merges lands here first. It is the newest, but has not had the batch testing of a release.
+- **Release branches** `android13-5.15-<year>-<month>`: cut from the development branch about once per quarter (months `03`, `06`, `09`, `12`), none with a matching tag.
+
+`scripts/check-upstream.sh` lists new commits on `UPSTREAM_REF` and new KernelSU tags; when following a release branch it also lists newer release branches. It exits 1 when there is an update; `.github/workflows/upstream-check.yml` runs it every Monday, and a run with an update fails, so GitHub e-mails the repository owner (scheduled runs use the default branch only, and GitHub pauses them after 60 days without repository activity). The kernel.org 5.15 LTS has ended (its last release is 5.15.227); ACK merges and maintains it from here on, so do not merge LTS releases yourself, as that can change the KMI.
+
+For example, to move to the newest commit of the development branch (to follow a release branch instead, pass a name such as `android13-5.15-2027-03`):
 
 ```bash
-scripts/update-upstream.sh android13-5.15-2027-03
+scripts/update-upstream.sh android13-5.15
 #   exit 0: done; exit 2: config changed, review config/m21.config.new; exit 1: patch conflict or KMI generation changed
 scripts/build.sh                     # The KMI comparison must pass (crc_diff=0, ns_diff=0, removed=0)
 sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/out-m21/vmlinux.symvers

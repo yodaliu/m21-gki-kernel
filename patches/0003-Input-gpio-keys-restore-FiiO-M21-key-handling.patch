@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Claude Opus 5.5" <noreply@anthropic.com>
 Date: Mon, 30 Nov 2026 21:39:03 +0800
-Subject: [PATCH 3/3] Input: gpio-keys: restore FiiO M21 key handling
+Subject: [PATCH 3/4] Input: gpio-keys: restore FiiO M21 key handling
 
 The FiiO M21 stock kernel (5.15.41-android13-8-gf7d0984aa5e2-dirty) carries
 changes to gpio_keys that its device tree and userspace depend on. Without

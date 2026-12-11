@@ -45,7 +45,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 | Item | Details |
 |---|---|
-| Kernel source | ACK `android13-5.15-2026-12`, commit `b2db35955f70d03f33f643ba1073cb94ea45f1f4` (Linux 5.15.223, KMI generation 8), recorded in the repository's `UPSTREAM`. The debugging in Section 8 was done on the earlier `3540cf72` (5.15.220); its conclusions still apply |
+| Kernel source | ACK development branch `android13-5.15`, commit `066e7fc4f2dc86811e84d673b3f9a3955c6c569c` (Linux 5.15.223, KMI generation 8), recorded in the repository's `UPSTREAM`. The debugging in Section 8 was done on the earlier `3540cf72` (5.15.220); its conclusions still apply |
 | Compiler | AOSP prebuilt clang r450784e (clang 14.0.7), the same as stock |
 | Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled** |
 | Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU |
@@ -208,7 +208,7 @@ Two other ways to obtain it produce exactly the same result:
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common b2db35955f70d03f33f643ba1073cb94ea45f1f4
+git fetch --depth 1 https://android.googlesource.com/kernel/common 066e7fc4f2dc86811e84d673b3f9a3955c6c569c
 git checkout -q --detach FETCH_HEAD
 ```
 
@@ -297,7 +297,7 @@ vfs = [s for s in ('kernel_read', 'kernel_write', 'filp_open') if a.get(s, ('', 
 print(f'exports={len(a)} crc_diff={len(crc)} ns_diff={len(ns)} removed={len(rm)} vfs_ns={vfs or "none"}')
 sys.exit(1 if crc or ns or rm or vfs else 0)
 EOF
-# Expected: exports=15477 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
+# Expected: exports=15480 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
 ```
 
 Actual testing found 15,477 exports both before and after enabling `I2C_GPIO`, with 0 CRC differences.

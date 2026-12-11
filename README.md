@@ -87,12 +87,17 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 
 ## 跟進上游
 
-建議跟 release 分支：大約每季一個，名稱是 `android13-5.15-<年>-<月>`（月份為 `03`、`06`、`09`、`12`），都沒有對應的 tag。`scripts/check-upstream.sh` 會列出比 `UPSTREAM_REF` 新的 release 分支、目前分支上的新 commit，以及 KernelSU 的新 tag，有更新時 exit 1；`.github/workflows/upstream-check.yml` 每週一自動執行它，有更新時該次執行失敗，GitHub 會寄信通知 repo 擁有者（排程只在預設分支執行，repo 60 天沒有活動時 GitHub 會暫停排程）。kernel.org 的 5.15 LTS 已經結束（最後一版是 5.15.227）；之後由 ACK 自行合併與維護，不要自己把 LTS 版本合進來，以免改變 KMI。
+上游有兩種分支可以跟，`UPSTREAM_REF` 記錄目前跟的是哪一種：
 
-例如出現 `android13-5.15-2027-03` 時：
+- **開發分支 `android13-5.15`**（目前使用）：ACK 每天合入的修正都在這裡，最新，但沒有 release 那樣的整批測試。
+- **release 分支** `android13-5.15-<年>-<月>`：大約每季從開發分支切出一個（月份為 `03`、`06`、`09`、`12`），都沒有對應的 tag。
+
+`scripts/check-upstream.sh` 會列出 `UPSTREAM_REF` 上的新 commit 和 KernelSU 的新 tag；跟 release 分支時，也會列出更新的 release 分支。有更新時 exit 1；`.github/workflows/upstream-check.yml` 每週一自動執行它，有更新時該次執行失敗，GitHub 會寄信通知 repo 擁有者（排程只在預設分支執行，repo 60 天沒有活動時 GitHub 會暫停排程）。kernel.org 的 5.15 LTS 已經結束（最後一版是 5.15.227）；之後由 ACK 自行合併與維護，不要自己把 LTS 版本合進來，以免改變 KMI。
+
+例如要更新到開發分支的最新 commit（或改跟 release 分支時，把參數換成 `android13-5.15-2027-03` 這類名稱）：
 
 ```bash
-scripts/update-upstream.sh android13-5.15-2027-03
+scripts/update-upstream.sh android13-5.15
 #   exit 0：完成；exit 2：config 有變動，請檢查 config/m21.config.new；exit 1：補丁衝突或 KMI generation 改變
 scripts/build.sh                     # KMI 比對必須通過（crc_diff=0、ns_diff=0、removed=0）
 sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/out-m21/vmlinux.symvers
