@@ -3,7 +3,7 @@
  * FiiO GPIO key: an input device that reports the media/volume/power key
  * codes other FiiO drivers send on the notifier_gpio_key chain.
  *
- * Reconstructed from the stock FiiO M21 FW 1.1.0 fiio_gpio_key.ko
+ * Reconstructed from the stock FiiO M21 FW 1.1.1 fiio_gpio_key.ko
  * (drivers/fiio_modules/input/keyboard/fiio_gpio_key.c).
  */
 #define pr_fmt(fmt) "[fiio_gpio_key]: " fmt
@@ -58,6 +58,8 @@ static void fiio_gpio_key_report_event_work(struct work_struct *work)
 		input_report_key(input, code, 0);
 		input_sync(input);
 	}
+
+	pr_err("[%s] key_code = %d\n", "fiio_gpio_key_report_event", code);
 }
 
 static int gpio_key_notifier_cb(struct notifier_block *self,
@@ -72,6 +74,8 @@ static int gpio_key_notifier_cb(struct notifier_block *self,
 
 	switch (notify_data->event) {
 	case NOTIFY_EVENT_KEY_CODE:
+		pr_err("%s,NOTIFY_EVENT_KEY_CODE , code:%d\n", __func__,
+		       notify_data->gpio_key_code);
 		gpio_key->cur_key_code = notify_data->gpio_key_code;
 		gpio_key->cur_key_status = notify_data->status;
 		schedule_delayed_work(&gpio_key->report_event_dwork, 0);
@@ -200,6 +204,7 @@ static struct platform_driver fiio_gpio_key_driver = {
 
 static int __init fiio_gpio_key_init(void)
 {
+	pr_err("[%s] enter ... \n", __func__);
 	return platform_driver_register(&fiio_gpio_key_driver);
 }
 

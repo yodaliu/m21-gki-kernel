@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 18:01:24 +0800
+Subject: [PATCH] usb: dwc3-msm: keep the UAC2 gadget IRQ thread at SCHED_FIFO
+
+FW 1.1.1 keeps the gadget IRQ thread at its default SCHED_FIFO priority
+when the configfs gadget has a uac2 function (the M21 used as a USB DAC),
+instead of lowering it to SCHED_NORMAL.
+
+Reconstructed from the stock FiiO M21 FW 1.1.1 dwc3-msm module.
+
+---
+  drivers/usb/dwc3/dwc3-msm-ops.c | 30 ++++++++++++++++++++++++++++++
+  1 file changed, 30 insertions(+)
+
+diff --git a/drivers/usb/dwc3/dwc3-msm-ops.c b/drivers/usb/dwc3/dwc3-msm-ops.c
+index aee22f951..52a69e823 100644
+--- a/drivers/usb/dwc3/dwc3-msm-ops.c
++++ b/drivers/usb/dwc3/dwc3-msm-ops.c
+@@ -20,6 +20,28 @@ struct kprobe_data {
+ 	int xi0;
+ };
+ 
++static bool dwc3_msm_gadget_has_uac2(struct dwc3 *dwc)
++{
++	struct usb_composite_dev *cdev;
++	struct usb_configuration *c;
++	struct usb_function *f;
++
++	if (!dwc->gadget_driver || !dwc->gadget_driver->driver.name ||
++	    strcmp(dwc->gadget_driver->driver.name, "configfs-gadget"))
++		return false;
++
++	cdev = get_gadget_data(dwc->gadget);
++	if (!cdev)
++		return false;
++
++	list_for_each_entry(c, &cdev->configs, list)
++		list_for_each_entry(f, &c->functions, list)
++			if (f->name && !strcmp(f->name, "uac2_func"))
++				return true;
++
++	return false;
++}
++
+ static int entry_dwc3_gadget_run_stop(struct kretprobe_instance *ri,
+ 				   struct pt_regs *regs)
+ {
+@@ -39,9 +61,17 @@ static int entry_dwc3_gadget_run_stop(struct kretprobe_instance *ri,
+ 		 */
+ 		struct irq_desc *irq_desc = irq_to_desc(dwc->irq_gadget);
+ 		struct irqaction *action = irq_desc ? irq_desc->action : NULL;
++		bool uac = dwc3_msm_gadget_has_uac2(dwc);
+ 
+ 		for ( ; action != NULL; action = action->next) {
+ 			if (action->thread) {
++				if (uac) {
++					/* USB audio needs the IRQ thread to keep its RT priority */
++					sched_set_fifo(action->thread);
++					dev_info(dwc->dev, "Set UAC IRQ thread:%s pid:%d to default SCHED_FIFO prio\n",
++						action->thread->comm, action->thread->pid);
++					break;
++				}
+ 				dev_info(dwc->dev, "Set IRQ thread:%s pid:%d to SCHED_NORMAL prio\n",
+ 					action->thread->comm, action->thread->pid);
+ 				sched_set_normal(action->thread, MIN_NICE);

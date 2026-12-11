@@ -1,6 +1,6 @@
 # 原廠 vendor 模組的公開原始碼還原
 
-FiiO M21 FW 1.1.0 共有 311 個 vendor 模組。其中 275 個屬於 Qualcomm（含上游 Linux 驅動），本目錄從 CodeLinaro 的公開原始碼重新建置這些模組，再逐一和原廠 `.ko` 比對；其餘 36 個 FiiO/Quectel 私有模組沒有公開原始碼，在 `fiio-modules/` 從原廠 binary 逆向還原。M21 的一般版 kernel 可以直接載入原廠模組（見 [../docs/M21-Kernel-Guide.md](../docs/M21-Kernel-Guide.md)），不一定要用這些模組；精簡版 kernel 則必須全部換成重建版（見最後一節）。重建模組也修正了原廠模組的 bug 和開機 WARNING（見 [BUGS.md](BUGS.md)）。這裡的用途是：
+FiiO M21 FW 1.1.0 共有 311 個 vendor 模組，FW 1.1.1 改了其中 6 個，重建模組已跟著更新（見「FW 1.1.1」一節）。其中 275 個屬於 Qualcomm（含上游 Linux 驅動），本目錄從 CodeLinaro 的公開原始碼重新建置這些模組，再逐一和原廠 `.ko` 比對；其餘 36 個 FiiO/Quectel 私有模組沒有公開原始碼，在 `fiio-modules/` 從原廠 binary 逆向還原。M21 的一般版 kernel 可以直接載入原廠模組（見 [../docs/M21-Kernel-Guide.md](../docs/M21-Kernel-Guide.md)），不一定要用這些模組；精簡版 kernel 則必須全部換成重建版（見最後一節）。重建模組也修正了原廠模組的 bug 和開機 WARNING（見 [BUGS.md](BUGS.md)）。這裡的用途是：
 
 - 確認公開原始碼的哪些部分和原廠完全一致；
 - 找出 FiiO/Quectel 修改過的部分；
@@ -17,15 +17,16 @@ English: [README_EN.md](README_EN.md)
 | `modules/qcom-intree.list` | 218 個 msm-kernel 樹內模組 |
 | `modules/qcom-techpack.list` | 57 個 techpack（外部模組）模組 |
 | `modules/fiio-private.list` | 36 個原廠沒有公開原始碼的 FiiO/Quectel/第三方晶片模組（已在 `fiio-modules/` 還原） |
-| `patches/kernel_platform/msm-kernel/` | 樹內模組的 patch：6 個上游 commit（0001–0006）＋ 10 個從原廠模組還原的 FiiO/Quectel 修改（0007–0016）＋ camera 需要的 Quectel 標頭（0017）＋ 消除開機 WARNING 的 WALT 修正（0018，見 BUGS.md） |
+| `patches/kernel_platform/msm-kernel/` | 樹內模組的 patch：6 個上游 commit（0001–0006）＋ 10 個從原廠模組還原的 FiiO/Quectel 修改（0007–0016）＋ camera 需要的 Quectel 標頭（0017）＋ 消除開機 WARNING 的 WALT 修正（0018，見 BUGS.md）＋ FW 1.1.1 的 dwc3、USB 音訊卸載修改（0019–0020） |
 | `patches/vendor/qcom/opensource/<techpack>/` | techpack 的 patch：audio-kernel、bt-kernel、camera-kernel、display-drivers、graphics-kernel、securemsm-kernel、wlan/qcacld-3.0（上游 commit／revert ＋ 還原的 FiiO／Quectel 修改；graphics-kernel 的 0003 是消除開機 WARNING 的修正，見 BUGS.md） |
 | `symvers/fiio-private.symvers`、`symvers/quectel.symvers` | FiiO 私有模組 `fiio_primary_modules` 導出給 msm_drm 的 3 個符號，以及 gpiolib-quectel、quectel_cci_driver 導出給 camera 的符號與 CRC（只有 ABI 中繼資料） |
 | `fiio-modules/` | 從原廠 binary 逆向還原的 FiiO 模組原始碼：`primary_modules/`（`fiio_primary_modules`，9 個 .c）、`test/`（4 個除錯／測試模組）、`extcon/`、`codecs/`、`input/`（按鍵、觸控、goodix gt9xx 與 hynitron 觸控、aw95016 GPIO 擴充晶片）、`usb/`（fusb302 與 aw35615 Type-C PD）、`misc/`、`leds/`、`underlay_modules/`、`fiio_config/`、`fpga/`（FPGA 載入與介面）、`board/`（類比板）、`power/`（電量計、充電 IC、電源板、charger manager）、`quectel/`（Quectel 的 gpio 層、CCI 橋接與測試、模組檢查）、`include/linux/`（Quectel 標頭，檔名與行號依原廠 camera.ko 的 DWARF）、`include/fiio/`（共用標頭，結構依原廠 DWARF），共 36 個模組 |
 | `results/qcom-intree.txt`、`results/qcom-techpack.txt` | 比對結果（每個模組一行） |
 | `results/fiio-modules.txt` | FiiO/Quectel 模組比對結果（每個模組一行） |
+| `results/fw-1.1.1.txt` | FW 1.1.1 改過的 6 個模組與 1.1.1 原廠的比對結果 |
 | `results/crc-verify.txt` | 換入重建模組後的 CRC 與載入順序驗證結果 |
 | `BUGS.md` | 原廠模組的已知 bug 與開機 WARNING（bug 大多在卸載時出現；已在 `236abe0`、`1c4878d` 修正） |
-| `module-lists/` | FW 1.1.0 原廠 vendor_boot、vendor_dlkm、system_dlkm 的 `modules.load` 與 `modules.blocklist`（見最後一節） |
+| `module-lists/` | FW 1.1.0 原廠（1.1.1 相同） vendor_boot、vendor_dlkm、system_dlkm 的 `modules.load` 與 `modules.blocklist`（見最後一節） |
 | `../scripts/fetch-vendor-sources.sh` | 依 `SOURCES` 抓取原始碼（shallow fetch，約 1.5 GB） |
 | `../scripts/build-vendor-modules.sh` | 建置樹內模組（`kernel`）和 techpack（`techpacks`），預設 `all` |
 | `../scripts/compare-vendor-modules.py` | 比對原廠與重建的模組 |
@@ -241,6 +242,23 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 - **重建模組沿用這些清單**：重建模組的檔名和原廠相同，換入時不用改清單；寫入 M21 的 vendor_dlkm 清單和原廠逐 byte 相同。
 - **升級 kernel 時**：`mmrm_test_module` 沒有原始碼，KMI 改變後就無法載入，但它本來就被封鎖，不影響開機。要注意的是 vendor_boot 清單裡的模組不能載入失敗，vendor_dlkm 清單的第一個模組也必須成功。
 
+## FW 1.1.1
+
+1.1.1 的 311 個 vendor 模組裡，305 個和 1.1.0 逐 byte 相同，載入清單與封鎖清單也相同；改過的 6 個已在這裡依 1.1.1 原廠模組還原。所以重建模組現在對應 FW 1.1.1，上面「結果」一節的其他數字仍是和 1.1.0 比對的結果（其餘 305 個兩版相同）。
+
+| 模組 | 1.1.1 的改動 | 還原在 | 和 1.1.1 原廠比對 |
+|---|---|---|---|
+| dwc3_msm | USB 裝置模式的 gadget 含 UAC2（M21 當 USB DAC）時，IRQ thread 維持 SCHED_FIFO，不再降成 SCHED_NORMAL | `patches/kernel_platform/msm-kernel/0019` | IDENTICAL |
+| snd_usb_audio_qmi | 新增一個模組層級的 mutex，串起 USB 拔插、QMI 串流請求和斷線處理；拔除中的音效卡拒絕新串流；停止串流前確認介面還在；`enable_audio_stream()` 出錯時關閉 endpoint 並釋放 autosuspend | `patches/kernel_platform/msm-kernel/0020` | 36/40：只差暫存器配置，以及原廠沒有內聯 `kref_get`、`set_bit` |
+| fiio-charger-manager | `send_charge_type_store` 送出 `USB_PLUG=ON` 前先記錄插入狀態，避免重複通知 | `fiio-modules/power/` | 50/53：`send_charge_type_store` 相同；其餘差異和 1.1.0 相同（標頭位移，以及 BUGS.md 的修正） |
+| fiio_gpio_key | 多了三則按鍵事件 log | `fiio-modules/input/keyboard/` | 8/9：只差 BUGS.md 修正的 remove |
+| goodix_gt9xx_ts | I2C 讀寫、doze、手勢的錯誤訊息改成限速並帶更多資訊；suspend/resume 檢查 irq wake 的回傳值 | `fiio-modules/input/touchscreen/goodix_gt9xx_v281_fiio/` | 73/78：BUGS.md 的修正，加上 1.1.0 已知的 `gtp_get_fw_info` |
+| hynitron_touch | 註冊 HOLD 開關通知（`notifier_sw_hold`）：鎖住時放開所有觸點和按鍵、丟棄觸控回報；suspend 放開觸點時加鎖 | `fiio-modules/input/touchscreen/hynitron_cst/` | 198/221（1.1.0 時 196/220）：其餘差異和 1.1.0 相同 |
+
+完整結果在 `results/fw-1.1.1.txt`。1.1.1 的 kernel 還改了 FiiO 自己加的 USB 音訊 gadget 程式（`u_audio_iso_complete`），ACK 沒有這段，見 main 的指南 2.4 節。
+
+這 6 個模組的新行為還沒在實機上測過：USB DAC 模式、外接 USB DAC、HOLD 鎖定觸控（hynitron 機型）、按鍵和充電模式切換。
+
 ## 精簡版 kernel 的模組
 
 main 的精簡版（`VARIANT=slim scripts/build.sh`，見 main 的 README）會改變約 9,800 個 KMI 符號的 CRC，原廠模組都無法載入，必須全部換成重建版：
@@ -258,6 +276,8 @@ SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-s
   - vendor_dlkm、system_dlkm、vendor_boot：原廠內容，模組換成重建版並 strip debug info。
   - vbmeta：原廠 vbmeta，換掉上面三個分區的描述子。簽章因此失效，只有已解鎖的 bootloader 會接受。
   - boot：由精簡版 Image 打包。
+
+  `FW` 指向哪一版韌體，映像就以那一版為底（例如 `FW=~/m21-fw-1.1.1`）。`KOUT` 指向精簡版＋KernelSU 的建置（`~/out-m21-slim-ksu`）時，boot 就是那個 kernel；KernelSU 不改變 CRC，模組相同。
 
   大小、salt、UUID、SELinux 標籤和 mkbootimg 參數都在執行時從原廠映像讀取，repo 裡不放韌體內容。這個腳本不會寫入裝置；五個映像要在 fastbootd（`adb reboot fastboot`）一起寫入。
 

@@ -61,7 +61,7 @@ int gtp_i2c_read(struct i2c_client *client, u8 *buf, int len)
 	unsigned int transfer_length = 0;
 	unsigned int pos = 0, address = (buf[0] << 8) + buf[1];
 	unsigned char get_buf[64], addr_buf[2];
-	int retry, r = 2;
+	int retry, r = 2, ret = 0;
 	struct i2c_msg msgs[] = {
 		{
 			.addr = client->addr,
@@ -94,7 +94,8 @@ int gtp_i2c_read(struct i2c_client *client, u8 *buf, int len)
 		msgs[0].buf[1] = address & 0xFF;
 		msgs[1].len = transfer_length;
 		for (retry = 0; retry < RETRY_MAX_TIMES; retry++) {
-			if (likely(i2c_transfer(client->adapter, msgs, 2) == 2)) {
+			ret = i2c_transfer(client->adapter, msgs, 2);
+			if (likely(ret == 2)) {
 				memcpy(&buf[2 + pos], msgs[1].buf, transfer_length);
 				pos += transfer_length;
 				address += transfer_length;
@@ -105,9 +106,9 @@ int gtp_i2c_read(struct i2c_client *client, u8 *buf, int len)
 			usleep_range(2000, 2100);
 		}
 		if (unlikely(retry == RETRY_MAX_TIMES)) {
-			dev_err(&client->dev,
-				"I2c read failed,dev:%02x,reg:%04x,size:%u\n",
-				client->addr, address, len);
+			dev_err_ratelimited(&client->dev,
+				"I2c read failed,dev:%02x,reg:%04x,size:%u raw_ret=%d attempts=%d\n",
+				client->addr, address, len, ret, RETRY_MAX_TIMES);
 			r = -EAGAIN;
 			goto read_exit;
 		}
@@ -136,7 +137,7 @@ int gtp_i2c_write(struct i2c_client *client, u8 *buf, int len)
 	unsigned int pos = 0, transfer_length = 0;
 	unsigned int address = (buf[0] << 8) + buf[1];
 	unsigned char put_buf[64];
-	int retry, r = 1;
+	int retry, r = 1, ret = 0;
 	struct i2c_msg msg = {
 			.addr = client->addr,
 			.flags = !I2C_M_RD,
@@ -163,7 +164,8 @@ int gtp_i2c_write(struct i2c_client *client, u8 *buf, int len)
 		msg.len = transfer_length + 2;
 		memcpy(&msg.buf[2], &buf[2 + pos], transfer_length);
 		for (retry = 0; retry < RETRY_MAX_TIMES; retry++) {
-			if (likely(i2c_transfer(client->adapter, &msg, 1) == 1)) {
+			ret = i2c_transfer(client->adapter, &msg, 1);
+			if (likely(ret == 1)) {
 				pos += transfer_length;
 				address += transfer_length;
 				break;
@@ -172,9 +174,9 @@ int gtp_i2c_write(struct i2c_client *client, u8 *buf, int len)
 			usleep_range(2000, 2100);
 		}
 		if (unlikely(retry == RETRY_MAX_TIMES)) {
-			dev_err(&client->dev,
-				"I2c write failed,dev:%02x,reg:%04x,size:%u\n",
-				client->addr, address, len);
+			dev_err_ratelimited(&client->dev,
+				"I2c write failed,dev:%02x,reg:%04x,size:%u raw_ret=%d attempts=%d\n",
+				client->addr, address, len, ret, RETRY_MAX_TIMES);
 			r = -EAGAIN;
 			goto write_exit;
 		}
@@ -323,7 +325,13 @@ static int gtp_gesture_handler(struct goodix_ts_data *ts)
 
 	ret = gtp_i2c_read(ts->client, doze_buf, 3);
 	if (ret < 0) {
-		dev_err(&ts->client->dev, "Failed read doze buf");
+		dev_err_ratelimited(&ts->client->dev,
+			"Failed read doze buf ret=%d gesture=%u sleep=%d doze=%d work=%d irq=%d\n",
+			ret, ts->pdata->slide_wakeup,
+			test_bit(SLEEP_MODE, &ts->flags),
+			test_bit(DOZE_MODE, &ts->flags),
+			test_bit(WORK_THREAD_ENABLED, &ts->flags),
+			ts->client->irq);
 		return -EINVAL;
 	}
 
@@ -601,7 +609,7 @@ static void gtp_work_func(struct goodix_ts_data *ts)
 	if (ts->pdata->slide_wakeup && test_bit(DOZE_MODE, &ts->flags)) {
 		ret =  gtp_gesture_handler(ts);
 		if (ret)
-			dev_err(&ts->client->dev,
+			dev_err_ratelimited(&ts->client->dev,
 				"Failed handler gesture event %d\n", ret);
 		return;
 	}
@@ -819,7 +827,9 @@ static int gtp_enter_doze(struct goodix_ts_data *ts)
 		usleep_range(10000, 11000);
 	}
 
-	dev_err(&ts->client->dev, "Failed enter doze mode\n");
+	dev_err_ratelimited(&ts->client->dev,
+			    "Failed enter doze mode reg=%04x ret=%d attempts=%d\n",
+			    (i2c_control_buf[0] << 8) | i2c_control_buf[1], ret, 5);
 	clear_bit(DOZE_MODE, &ts->flags);
 	return ret;
 }
@@ -2258,6 +2268,7 @@ static int gtp_drv_remove(struct i2c_client *client)
 static void gtp_suspend(struct goodix_ts_data *ts)
 {
 	int ret = -1;
+	int wake_ret;
 
 	printk("%s enter\n", __func__);
 	if (test_bit(FW_UPDATE_RUNNING, &ts->flags)) {
@@ -2281,8 +2292,10 @@ static void gtp_suspend(struct goodix_ts_data *ts)
 		if (ts->pdata->use_irq)
 			gtp_irq_enable(ts);
 		ret = gtp_enter_doze(ts);
-		if (enable_irq_wake(ts->client->irq))
-			printk("enable_irq_wake(irq:%d) fail", ts->client->irq);
+		wake_ret = enable_irq_wake(ts->client->irq);
+		if (wake_ret)
+			dev_err(&ts->client->dev, "enable_irq_wake irq=%d ret=%d\n",
+				ts->client->irq, wake_ret);
 		gtp_work_control_enable(ts, true);
 	} else if (ts->pdata->power_off_sleep) {
 		/*TODO: power off routine */
@@ -2322,6 +2335,7 @@ static int gtp_gesture_wakeup(struct goodix_ts_data *ts)
 static void gtp_resume(struct goodix_ts_data *ts)
 {
 	int ret = 0;
+	int wake_ret;
 
 	printk("%s enter\n", __func__);
 	if (test_bit(FW_UPDATE_RUNNING, &ts->flags)) {
@@ -2341,8 +2355,10 @@ static void gtp_resume(struct goodix_ts_data *ts)
 
 	if (ts->pdata->slide_wakeup && test_bit(DOZE_MODE, &ts->flags)) {
 		ret = gtp_gesture_wakeup(ts);
-		if (disable_irq_wake(ts->client->irq))
-			printk("disable_irq_wake(irq:%d) fail", ts->client->irq);
+		wake_ret = disable_irq_wake(ts->client->irq);
+		if (wake_ret)
+			dev_err(&ts->client->dev, "disable_irq_wake irq=%d ret=%d\n",
+				ts->client->irq, wake_ret);
 		if (ret)
 			dev_warn(&ts->client->dev, "Failed wake up from gesture mode\n");
 	} else if (ts->pdata->power_off_sleep) {

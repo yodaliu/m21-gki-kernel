@@ -1,6 +1,6 @@
 # Rebuilding the stock vendor modules from public source
 
-The FiiO M21 FW 1.1.0 ships 311 vendor modules, and 275 of them are Qualcomm or upstream-Linux drivers. This directory rebuilds those 275 from public CodeLinaro sources and compares each one with the stock `.ko`. The other 36, FiiO/Quectel private modules without public source, are reconstructed from the stock binaries in `fiio-modules/`.
+The FiiO M21 FW 1.1.0 ships 311 vendor modules; FW 1.1.1 changes 6 of them, and the rebuilt modules follow 1.1.1 (see "FW 1.1.1"). 275 of the 311 are Qualcomm or upstream-Linux drivers. This directory rebuilds those 275 from public CodeLinaro sources and compares each one with the stock `.ko`. The other 36, FiiO/Quectel private modules without public source, are reconstructed from the stock binaries in `fiio-modules/`.
 
 The regular M21 kernel loads the stock modules unchanged, so it does not need these; the slim kernel needs every one of them (see the last section). The rebuilt modules also fix bugs and boot WARNINGs of the stock ones ([BUGS_EN.md](BUGS_EN.md)). The point is to see:
 
@@ -46,7 +46,7 @@ Verdicts:
 
 - The stock vermagic `5.15.41-gf7d0984aa5e2-dirty` names a non-public FiiO/Quectel commit.
 - The tag was chosen by building candidate tags and counting identical in-tree modules (206/218).
-- `patches/kernel_platform/msm-kernel/` holds 6 upstream commits stock carries beyond the tag (gcc-khaje SDCC floor ops, 4 WALT commits, f4a82a39 dwc3 core as syscore device), 10 FiiO/Quectel changes reconstructed from the stock modules (0007–0016), the Quectel headers camera needs (0017), and a WALT fix that removes a boot WARNING (0018, see BUGS_EN.md). `build-vendor-modules.sh` applies them, and skips them when already applied.
+- `patches/kernel_platform/msm-kernel/` holds 6 upstream commits stock carries beyond the tag (gcc-khaje SDCC floor ops, 4 WALT commits, f4a82a39 dwc3 core as syscore device), 10 FiiO/Quectel changes reconstructed from the stock modules (0007–0016), the Quectel headers camera needs (0017), a WALT fix that removes a boot WARNING (0018, see BUGS_EN.md), and the FW 1.1.1 dwc3 and USB audio offload changes (0019–0020). `build-vendor-modules.sh` applies them, and skips them when already applied.
 
 **Techpacks** come from manifest `AU_LINUX_ANDROID_LA.VENDOR.13.2.0.R1.11.00.00.925.127`.
 
@@ -186,7 +186,7 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
 
 ## Module load lists and blocklists
 
-`module-lists/` holds the stock FW 1.1.0 load lists and blocklists (text lists only, no modules). The vendor_dlkm and system_dlkm ones were copied from an M21; the vendor_boot ones come from the vendor_boot ramdisk in the firmware.
+`module-lists/` holds the stock FW 1.1.0 load lists (identical in 1.1.1) and blocklists (text lists only, no modules). The vendor_dlkm and system_dlkm ones were copied from an M21; the vendor_boot ones come from the vendor_boot ramdisk in the firmware.
 
 | File | Contents | Purpose |
 |---|---|---|
@@ -206,6 +206,23 @@ The load sequence is described in section 2.2 of [../docs/M21-Kernel-Guide_EN.md
 - **The rebuilt modules use the same lists**: their file names match stock, so the lists need no change when they are swapped in; the vendor_dlkm lists written to the M21 are byte-identical to stock.
 - **When upgrading the kernel**: `mmrm_test_module` has no source and will not load once the KMI changes, but it is blocklisted anyway, so booting is unaffected. What matters is that no module on the vendor_boot list fails, and that the first module on the vendor_dlkm list loads.
 
+## FW 1.1.1
+
+305 of the 311 vendor modules in FW 1.1.1 are byte-identical to 1.1.0, and so are the load lists and blocklists. The 6 that changed are reconstructed here from the 1.1.1 stock modules, so the rebuilt set now matches FW 1.1.1. The other figures under "Results" are still the 1.1.0 comparison (the other 305 modules are the same in both).
+
+| Module | Change in 1.1.1 | Reconstructed in | vs stock 1.1.1 |
+|---|---|---|---|
+| dwc3_msm | In USB device mode, when the gadget has UAC2 (M21 as a USB DAC), the IRQ thread stays SCHED_FIFO instead of dropping to SCHED_NORMAL | `patches/kernel_platform/msm-kernel/0019` | IDENTICAL |
+| snd_usb_audio_qmi | A module-wide mutex covers USB connect/disconnect, QMI stream requests and the disconnect paths; a card being disconnected refuses new streams; a stream disable checks that the interface is still set up; `enable_audio_stream()` closes the endpoints and drops the autosuspend reference on errors | `patches/kernel_platform/msm-kernel/0020` | 36/40: register allocation only, and stock does not inline `kref_get` and `set_bit` |
+| fiio-charger-manager | `send_charge_type_store` records the plug state before sending `USB_PLUG=ON`, so the event is not sent twice | `fiio-modules/power/` | 50/53: `send_charge_type_store` matches; the rest as in 1.1.0 (header offsets, BUGS_EN.md fixes) |
+| fiio_gpio_key | Three more key-event log lines | `fiio-modules/input/keyboard/` | 8/9: only remove, which carries a BUGS_EN.md fix |
+| goodix_gt9xx_ts | I2C, doze and gesture errors are rate-limited and say more; suspend/resume check the irq wake return value | `fiio-modules/input/touchscreen/goodix_gt9xx_v281_fiio/` | 73/78: BUGS_EN.md fixes plus the known `gtp_get_fw_info` difference |
+| hynitron_touch | Registers for the HOLD switch (`notifier_sw_hold`): while held, all touches and keys are released and touch reports are dropped; suspend releases touches under the report lock | `fiio-modules/input/touchscreen/hynitron_cst/` | 198/221 (196/220 in 1.1.0): the rest as in 1.1.0 |
+
+Full results: `results/fw-1.1.1.txt`. The 1.1.1 kernel also changes FiiO's own USB audio gadget code (`u_audio_iso_complete`), which ACK does not have; see section 2.4 of the guide on main.
+
+The new behavior of these 6 modules is not yet tested on a device: USB DAC mode, an external USB DAC, HOLD locking the touch panel (hynitron units), keys, and charge-type switching.
+
 ## Modules for the slim kernel
 
 main's slim variant (`VARIANT=slim scripts/build.sh`, see main's README) changes the CRCs of about 9,800 KMI symbols, so no stock module loads and every one must be replaced with a rebuilt one:
@@ -223,6 +240,8 @@ SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-
   - vendor_dlkm, system_dlkm, vendor_boot: stock content with the modules replaced by rebuilt copies stripped of debug info.
   - vbmeta: stock vbmeta with the descriptors of those three partitions replaced. This leaves the signature stale, so only an unlocked bootloader accepts it.
   - boot: packed from the slim Image.
+
+  The images are based on the firmware `FW` points to (for example `FW=~/m21-fw-1.1.1`). With `KOUT` set to the slim + KernelSU build (`~/out-m21-slim-ksu`), boot is that kernel; KernelSU changes no CRC, so the modules are the same.
 
   Sizes, salts, UUIDs, SELinux labels and mkbootimg arguments are read from the stock images at run time; no firmware content is kept in the repo. The script writes nothing to the device; flash all five images together in fastbootd (`adb reboot fastboot`).
 

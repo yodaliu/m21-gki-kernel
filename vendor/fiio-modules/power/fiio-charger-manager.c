@@ -2153,8 +2153,11 @@ static ssize_t send_charge_type_store(struct device *dev,
 			 "DESKTOP_MODE=ON" : "DESKTOP_MODE=OFF", NULL);
 	fiio_sendMessage(fcm->dev, desc->pd_type ?
 			 "EXTERNAL_CHARGE_TYPE_PD=ON" : "EXTERNAL_CHARGE_TYPE_PD=OFF", NULL);
-	if (desc->qti_device)
+	if (desc->qti_device) {
+		/* FW 1.1.1: record the plug state so report_usb_plug_event() does not repeat it */
+		check_plugined_state_change(fcm);
 		fiio_sendMessage(fcm->dev, "USB_PLUG=ON", NULL);
+	}
 
 	return size;
 }

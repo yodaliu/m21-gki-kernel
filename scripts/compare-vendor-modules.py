@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare rebuilt vendor modules against the stock FW 1.1.0 modules.
+"""Compare rebuilt vendor modules against the stock FW 1.1.0 or 1.1.1 modules.
 
 usage: compare-vendor-modules.py STOCK_DIR BUILT_DIR [--json OUT] [--readelf PATH]
 

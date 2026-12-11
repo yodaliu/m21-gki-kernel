@@ -1,4 +1,5 @@
 #include "hyn_core.h"
+#include <fiio/fiio_notify.h>
 #define HYN_DRIVER_NAME  "hyn_ts"
 
 static struct hyn_ts_data *hyn_data = NULL;
@@ -332,7 +333,7 @@ static void hyn_irq_report_work(struct work_struct *work)
         return;
     }
     mutex_lock(&ts_data->mutex_report);
-    if(rep_frame->report_need & REPORT_KEY){ //key
+    if(!ts_data->tp_is_hold && (rep_frame->report_need & REPORT_KEY)){ //key
 #if KEY_USED_POS_REPORT
         rep_frame->pos_info[0].pos_id = 0;
         rep_frame->pos_info[0].pos_x = dt->key_x_coords[rep_frame->key_id];
@@ -349,7 +350,7 @@ static void hyn_irq_report_work(struct work_struct *work)
         HYN_INFO2("report keyid:%d keycode:%d",rep_frame->key_id,dt->key_code[rep_frame->key_id]);
     }
 
-    if(rep_frame->report_need & REPORT_POS){ //pos
+    if(!ts_data->tp_is_hold && (rep_frame->report_need & REPORT_POS)){ //pos
         u8 i;
         if(rep_frame->rep_num == 0){
             release_all_finger(ts_data);
@@ -580,8 +581,10 @@ static void hyn_suspend(struct device *dev)
             pinctrl_select_state(hyn_data->plat_data.pinctl, hyn_data->plat_data.pin_suspend);
         }
     }
+    mutex_lock(&hyn_data->mutex_report);
     release_all_finger(hyn_data);
     input_sync(hyn_data->input_dev);
+    mutex_unlock(&hyn_data->mutex_report);
 }
 
 static void hyn_updata_fw_work(struct work_struct *work)
@@ -627,6 +630,33 @@ static irqreturn_t hyn_irq_handler(int irq, void *data)
 
 /* FiiO: the panel is picked and powered through ts_core, which also drives suspend/resume */
 static struct ts_device hyn_ts_device;
+
+/* FW 1.1.1: while HOLD locks the touch panel, release everything and drop reports */
+static int hyn_sw_hold_notifier_callback(struct notifier_block *nb,
+                                         unsigned long event, void *data)
+{
+    struct hyn_ts_data *ts_data = container_of(nb, struct hyn_ts_data, sw_hold_notifier);
+    struct sw_hold_notify_data *notify = data;
+    bool hold;
+    int i;
+
+    if (!notify || !(notify->event & (HOLD_SW_CHANGE_EVENT | HOLD_KEY_TP_CHANGE_EVENT)))
+        return NOTIFY_DONE;
+
+    hold = notify->hold_sw && notify->hold_key_tp;
+    mutex_lock(&ts_data->mutex_report);
+    if (hold && !ts_data->tp_is_hold) {
+        release_all_finger(ts_data);
+        for (i = 0; i < ts_data->plat_data.key_num; i++)
+            input_report_key(ts_data->input_dev, ts_data->plat_data.key_code[i], 0);
+        input_report_key(ts_data->input_dev, BTN_TOUCH, 0);
+        input_report_key(ts_data->input_dev, BTN_TOOL_FINGER, 0);
+        input_sync(ts_data->input_dev);
+    }
+    ts_data->tp_is_hold = hold;
+    mutex_unlock(&ts_data->mutex_report);
+    return NOTIFY_OK;
+}
 
 static int hyn_ts_remove(struct i2c_client *client);
 static int hyn_ts_probe(struct i2c_client *client, const struct i2c_device_id *id)
@@ -739,11 +769,19 @@ static int hyn_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
     }
 #endif
 
+    ts_data->sw_hold_notifier.notifier_call = hyn_sw_hold_notifier_callback;
+    ret = fiio_register_client(notifier_sw_hold, &ts_data->sw_hold_notifier);
+    if(ret){
+        HYN_ERROR("register HOLD notifier failed: %d", ret);
+        goto FREE_RESOURCE;
+    }
+    ts_data->sw_hold_registered = 1;
+
     ts_data->gpio_irq =  gpio_to_irq(ts_data->plat_data.irq_gpio);
     ts_data->client->irq = ts_data->gpio_irq;
     ts_data->plat_data.irq_gpio_flags = (IRQF_TRIGGER_FALLING | IRQF_ONESHOT);
     ret = request_threaded_irq(ts_data->gpio_irq, NULL, hyn_irq_handler,
-                                hyn_data->plat_data.irq_gpio_flags, HYN_DRIVER_NAME, ts_data);
+                                ts_data->plat_data.irq_gpio_flags, HYN_DRIVER_NAME, ts_data);
     if(ret){
         HYN_ERROR("request_threaded_irq failed");
         goto FREE_RESOURCE;
@@ -778,6 +816,10 @@ static int hyn_ts_remove(struct i2c_client *client)
     struct hyn_ts_data *ts_data = hyn_data;
     HYN_ENTER();
     if(!IS_ERR_OR_NULL(ts_data)){
+        if (ts_data->sw_hold_registered) {
+            fiio_unregister_client(notifier_sw_hold, &ts_data->sw_hold_notifier);
+            ts_data->sw_hold_registered = 0;
+        }
         if (ts_data->hyn_workqueue){
             hyn_cancel_gesture_debug_work(ts_data);
             flush_workqueue(ts_data->hyn_workqueue);

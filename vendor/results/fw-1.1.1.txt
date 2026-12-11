@@ -1,0 +1,9 @@
+# The 6 modules FW 1.1.1 changed: stock FW 1.1.1 vs rebuilt (scripts/compare-vendor-modules.py)
+# The rebuilt FiiO modules carry the BUGS.md fixes (extra imports, remove/probe sizes); reasons in README.md / README_EN.md
+dwc3_msm              IDENTICAL  
+fiio_charger_manager  DIFFERENT  funcs 50/53 same-size, exports =, imports -0/+2, strings -0/+0
+fiio_gpio_key         DIFFERENT  funcs 8/9 same-size, exports =, imports -0/+2, strings -0/+0
+goodix_gt9xx_ts       DIFFERENT  funcs 73/78 same-size, exports =, imports -0/+2, strings -0/+0
+hynitron_touch        DIFFERENT  funcs 198/221 same-size, exports =, imports -0/+0, strings -0/+0
+snd_usb_audio_qmi     DIFFERENT  funcs 36/40 same-size, exports =, imports -0/+0, strings -0/+0
+SUMMARY: DIFFERENT=5, IDENTICAL=1, total=6

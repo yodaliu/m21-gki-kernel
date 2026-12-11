@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rebuild the stock vendor modules of FiiO M21 FW 1.1.0: Qualcomm ones from public sources, FiiO/Quectel ones from vendor/fiio-modules.
+# Rebuild the stock vendor modules of FiiO M21 FW 1.1.1 (305 of 311 unchanged from 1.1.0): Qualcomm ones from public sources, FiiO/Quectel ones from vendor/fiio-modules.
 #   1. msm-kernel with gki_defconfig + vendor/bengal_GKI.config + vendor/bengal-m21.config  -> in-tree modules
 #   2. each techpack as an external module against that build                                -> techpack modules
 #   3. the FiiO/Quectel modules reconstructed in vendor/fiio-modules (last step of "techpacks")

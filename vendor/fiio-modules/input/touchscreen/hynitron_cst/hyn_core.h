@@ -250,6 +250,10 @@ struct hyn_ts_data {
     atomic_t hyn_irq_flg;
     // spinlock_t irq_lock;
     struct mutex mutex_report;
+    /* FW 1.1.1: FiiO HOLD switch, notifier_sw_hold */
+    struct notifier_block sw_hold_notifier;
+    u8 sw_hold_registered;
+    u8 tp_is_hold;
     struct mutex mutex_bus;
     struct mutex mutex_fs;
     #if (HYN_WAKE_LOCK_EN==1)

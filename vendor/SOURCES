@@ -1,4 +1,4 @@
-# Public Qualcomm sources matching the stock FW 1.1.0 vendor modules.
+# Public Qualcomm sources matching the stock FW 1.1.0 vendor modules (FW 1.1.1 changes: patches 0019-0020).
 # Fields: <checkout path, relative to $VWORK>|<CodeLinaro project under https://git.codelinaro.org/clo/la/>|<commit>[|<tag>]
 #   tag (optional): annotated tag on that commit, fetched too, so the kernel release is 5.15.41-dirty (as the
 #   results in vendor/ were built) rather than 5.15.41-g<commit>-dirty
