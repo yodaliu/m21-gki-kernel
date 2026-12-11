@@ -84,8 +84,9 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 - **一般版，搭配原廠模組**：暫啟與寫入後都能正常開機，載入的模組數和原廠相同（310 個）；觸控、按鍵、耳機輸出、音量、USB adb、充電、Wi-Fi、藍牙與 DSD 播放正常。開機時有 6 個 WARNING，都來自原廠模組；換上 `vendor-modules` 分支修正過的重建模組後為 0 個。
 - **精簡版（含內建 KernelSU），搭配重建模組**：310 個模組載入，開機 WARNING 0 個，上述功能正常，KernelSU 可以取得 root。
 - **FW 1.1.1**：原廠模組對本 kernel 的離線驗證通過，還沒有實機測試。
-- **補丁 0005–0011**（USB DAC 模式、705.6/768 kHz 取樣率、USBHOST 事件、xhci 移除時的輪詢、eMMC 與 microSD 時序、外接 USB DAC 的重新綁定、Quectel 資訊）：四種組合都建置成功並通過 KMI 比對，還沒有實機測試。
-- **還沒驗證**：長時間的休眠喚醒與播放；M21 當 USB DAC 接電腦時能否出聲（見「USB DAC 模式」）；SELinux 為 enforcing 的裝置。
+- **補丁 0005–0011，精簡版＋內建 KernelSU＋FW 1.1.1 重建模組**：310 個模組載入，開機 WARNING 0 個。USB DAC 模式（搭配 `m21-uac-fix`）接 Windows 能出聲，PCM 44.1k～384k 的取樣率切換正常，DoP 的 DSD64 會切到 DSD 輸出；`/proc/quec_*`、NTFS、microSD（開機約 10 秒時偵測到）正常。
+- **USB DAC 的已知限制**：M21 和原廠一樣只向電腦宣告到 384 kHz，並從第一個封包的大小判斷取樣率。電腦端如果把音訊重新取樣（例如 Windows 共用模式固定在 384 kHz），DoP 的 DSD128 會被破壞成雜訊；請用 ASIO 或 WASAPI 獨佔模式播放。補丁 0006 的 705.6/768 kHz 在本機播放時會先降到 192 kHz 再送進 DAC，USB DAC 模式下電腦也不會送這兩種取樣率，所以還沒有實際用上。
+- **還沒驗證**：長時間的休眠喚醒與播放；用 ASIO 播 DSD128；外接 USB DAC 搭配 usbfs 播放軟體（補丁 0010）；SELinux 為 enforcing 的裝置。
 
 ## 跟進上游
 
@@ -183,7 +184,7 @@ adb push /tmp/m21-uac-fix.zip /data/local/tmp/
 adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-uac-fix.zip'   # 重開機後生效
 ```
 
-實測：裝了模組後 Windows 能辨識 M21 的 USB 音訊裝置。要出聲還需要 FiiO 的 USB 音訊驅動修改，由補丁 0005 補回（見指南 2.5 節），還沒有實機確認。切回一般模式後 adb 不會自己恢復，要在開發人員選項關掉再打開 USB 偵錯。
+實測：裝了模組後 Windows 能辨識 M21 的 USB 音訊裝置；搭配補丁 0005（FiiO 的 USB 音訊驅動修改，見指南 2.5 節）可以正常出聲。切回一般模式後 adb 不會自己恢復，要在開發人員選項關掉再打開 USB 偵錯。
 
 ## 授權
 
