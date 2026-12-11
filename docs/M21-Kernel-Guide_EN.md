@@ -2,7 +2,7 @@
 
 > Author: Claude Opus 5.5
 > Date: 2026-11-23
-> Applies to: FiiO M21 (Snapdragon 680 / SM6225), firmware FW 1.1.0 (Android 13)
+> Applies to: FiiO M21 (Snapdragon 680 / SM6225), firmware FW 1.1.0 and 1.1.1 (Android 13)
 
 This document explains how to build a kernel from publicly available Android Common Kernel (ACK) source that boots properly on the FiiO M21 and is compatible with all stock driver modules. The second half provides a complete record of debugging this kernel from “unable to boot” to “booting into Android normally,” including the methods used and the evidence behind each step.
 
@@ -70,7 +70,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 | Item | Details |
 |---|---|
-| Stock kernel | `5.15.41-android13-8-gf7d0984aa5e2-dirty`. Based on ACK, but modified by FiiO: commit `f7d0984aa5e2` is not in the public AOSP source |
+| Stock kernel | `5.15.41-android13-8-gf7d0984aa5e2-dirty` (FW 1.1.1: `-g41a5566ef7b6-dirty`, see Section 2.4). Based on ACK, but modified by FiiO: these commits are not in the public AOSP source |
 | boot.img | Header v4, kernel only (ramdisk size 0), empty cmdline, `os_version 13.0.0`, `os_patch_level 2023-02`, with an AVB hash footer at the end (partition 100,663,296 bytes, algorithm NONE) |
 | Module distribution | 259 in the vendor_boot ramdisk (87 lines in the first-stage load list), 227 in vendor_dlkm, 2 in system_dlkm (zram, zsmalloc) |
 | Module signatures | All 486 vendor `.ko` files are unsigned |
@@ -80,7 +80,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 | Item | Required? | How to check | If not satisfied |
 |---|---|---|---|
-| Firmware FW 1.1.0 | **Required** | `adb shell getprop ro.product.version` | **Stop**. The stock module ABI has only been verified for 1.1.0; for other versions, first repeat the verification in Sections 4 and 6 using that firmware version |
+| Firmware FW 1.1.0 or 1.1.1 | **Required** | `adb shell getprop ro.product.version` | **Stop**. The stock module ABI has only been verified for 1.1.0 and 1.1.1; for other versions, first repeat the verification in Sections 4 and 6 using that firmware version |
 | Unlocked bootloader | **Required** | `fastboot getvar unlocked`, or `adb shell getprop ro.boot.flash.locked` (0 means unlocked) | **Stop**. A locked bootloader does not accept unsigned boot images. Unlocking erases data and is outside the scope of this document |
 | A/B partitions | **Required** | `adb shell getprop ro.boot.slot_suffix` returns a value | Stop; the procedure in Section 7 assumes A/B |
 | Root for backup | Recommended | See 7.3 | Without root, use the stock boot image from the firmware as the restoration source instead (7.3) |
@@ -124,6 +124,15 @@ Thus, “all modules are compatible” means that all 488 files passed static AB
 3. **Module signatures / PROTECT**: Stock enables `MODULE_SIG=y` and `MODULE_SIG_PROTECT=y`. We do not have FiiO's key for our kernel, so these are simply disabled.
 4. **gpio_keys**: Stock modifies the built-in `gpio_keys.c` (restored from the stock kernel's disassembly). The buttons labelled `pre_key`, `next_key` and `play_key` need their state inverted; otherwise a press is reported as a release and play/pause needs two presses. It also adds `key_hold`, which SystemUI uses for HOLD (bit 0 turns it on, bits 1-6 block previous, next, play/pause, volume up, volume down and the function key), and `change_key_code`, which swaps previous/next and volume up/down.
 
+### 2.4 What Changed in FW 1.1.1
+
+On 2026-12-11 the FW 1.1.1 OTA (`M21-update-1.1.1.zip`, build `eng.fiio.20261208`, SHA-256 `6b15cb85…0ee706f1`) was compared with 1.1.0 item by item:
+
+- **Kernel**: the version string is now `5.15.41-android13-8-g41a5566ef7b6-dirty`; the config is the same. Comparing function sizes from the kallsyms of both Images (about 152,000 symbols) shows only one change: `u_audio_iso_complete` (the USB audio gadget, used when the M21 is a USB DAC for a computer) grew by 28 bytes, so that the sample-rate change is handled only on the first request, and only when the transfer succeeded and carried data. That code is FiiO's own addition to `u_audio.c` (for example `get_freq_from_index`). It is already in 1.1.0, but not in ACK or in this kernel, so 1.1.1 needs no matching kernel patch. It also means that this kernel may behave differently from stock when the M21 is a USB DAC; that has not been tested yet.
+- **boot.img**: the header arguments are the same; only the salt and the fingerprint (`fiio12080541`) in the AVB footer changed, and `scripts/pack.sh` now uses the 1.1.1 values.
+- **Modules**: the 311 module names, the vendor_boot and vendor_dlkm load lists and blocklists, `modules.dep`, and the vendor_boot dtb and bootconfig are all the same. `compare-vendor-modules.py` (on the `vendor-modules` branch) finds 305 identical modules and 6 changed ones: `dwc3_msm` (`dwc3_gadget_run_stop` grew and it also imports `sched_set_fifo`), `snd_usb_audio_qmi`, `fiio_charger_manager`, `fiio_gpio_key`, `goodix_gt9xx_ts` and `hynitron_touch`.
+- **Compatibility**: `verify-all-modules.py` checks all 488 module files of 1.1.1 against the `vmlinux.symvers` of this kernel (regular 5.15.223): 0 errors, PASS. The only warning is the same as on 1.1.0 (`btpower` imports `cnss_utils_update_device_type` without a version record). This is a static check; it has not been tested on a device running 1.1.1 yet.
+
 ---
 
 ## 3. Environment (WSL2 CentOS Stream 10)
@@ -165,8 +174,10 @@ cd ~/m21-gki-kernel                    # Run the scripts/ commands in Sections 6
 
 ```bash
 mkdir -p ~/m21-fw && cd ~/m21-fw
-curl -fL -C - -o M21-update-1.1.0.zip 'https://m21pack.oss-cn-beijing.aliyuncs.com/1.0.9/M21-update-1.1.0.zip'
-unzip -o M21-update-1.1.0.zip payload.bin
+curl -fL -C - -o M21-update-1.1.1.zip 'https://m21pack.oss-cn-beijing.aliyuncs.com/1.1.0/M21-update-1.1.1.zip'
+echo '6b15cb85633794e3f7ca77d706cb91d933789680de567c8b8f0a6c6a0ee706f1  M21-update-1.1.1.zip' | sha256sum -c
+unzip -o M21-update-1.1.1.zip payload.bin
+# FW 1.1.0: https://m21pack.oss-cn-beijing.aliyuncs.com/1.0.9/M21-update-1.1.0.zip
 curl -fL -o pdg.tar.gz https://github.com/ssut/payload-dumper-go/releases/download/1.2.2/payload-dumper-go_1.2.2_linux_amd64.tar.gz
 tar xzf pdg.tar.gz
 ./payload-dumper-go -partitions boot,vendor_boot,vendor_dlkm,system_dlkm,init_boot -o extracted payload.bin
@@ -330,7 +341,7 @@ In WSL, copy the images to a Windows working directory. Run all subsequent Power
 
 ```bash
 mkdir -p /mnt/c/m21 && cp ~/m21-boot.img ~/m21-fw/extracted/boot.img /mnt/c/m21/
-mv /mnt/c/m21/boot.img /mnt/c/m21/stock-boot-fw1.1.0.img      # Stock boot, the last-resort restoration image
+mv /mnt/c/m21/boot.img /mnt/c/m21/stock-boot-fw1.1.1.img      # Stock boot, the last-resort restoration image
 ```
 
 ```powershell
@@ -349,7 +360,7 @@ adb pull /sdcard/Download/boot_a-backup.img
 (Get-Item boot_a-backup.img).Length                          # Should be 100663296
 ```
 
-- **Without root**: You cannot back up the current boot. The restoration source is then the stock `stock-boot-fw1.1.0.img` extracted from the firmware in 7.2. It applies only when the device is running **FW 1.1.0**, and the image itself contains no root patches.
+- **Without root**: You cannot back up the current boot. The restoration source is then the stock `stock-boot-fw1.1.1.img` extracted from the firmware in 7.2. It applies only when the device is running **FW 1.1.1** (on 1.1.0, use the boot extracted from the 1.1.0 firmware), and the image itself contains no root patches.
 - **If the original boot was patched with APatch**: The backup retains the patch and can be used for restoration; however, flashing the new kernel will remove root.
 
 ### 7.4 Temporary Boot (Without Writing Any Partition)
@@ -402,7 +413,7 @@ fastboot reboot
 
 **If the slot differs from 7.3, stop immediately and do not flash.** After repeated boot failures on one slot, the bootloader may automatically switch to the other; during this project's debugging, the device did in fact change from `_b` to `_a`. You have not backed up the other slot, and its firmware version may differ—for example, an OTA may have updated only one slot. In that case:
 1. Run `fastboot reboot` to boot the system on the current slot;
-2. Use `getprop ro.product.version` to confirm that this slot's firmware is FW 1.1.0. If not, stop, because this document has only verified 1.1.0;
+2. Use `getprop ro.product.version` to confirm that this slot's firmware is FW 1.1.0 or 1.1.1. If not, stop, because this document has only verified those two;
 3. Start again from 7.3: back up this slot, repeat the temporary boot, and only then flash.
 
 ### 7.6 Restoration and Recovery
@@ -425,7 +436,7 @@ The following example assumes “backed up `_a` in 7.3 and flashed `boot_a` in 7
 3. **Write back to the slot you flashed**: Explicitly specify `boot_a`, regardless of what `current-slot` shows:
 
    ```powershell
-   fastboot flash boot_a boot_a-backup.img        # Without a backup, use stock-boot-fw1.1.0.img (FW 1.1.0 only)
+   fastboot flash boot_a boot_a-backup.img        # Without a backup, use stock-boot-fw1.1.1.img (FW 1.1.1 only)
    ```
 
 4. **Ensure that the device boots from the original slot**

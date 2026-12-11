@@ -1,5 +1,5 @@
 #!/bin/bash
-# Package a kernel Image into a FiiO M21 boot.img (header v4, kernel only, AVB hash footer like stock FW 1.1.0).
+# Package a kernel Image into a FiiO M21 boot.img (header v4, kernel only, AVB hash footer like stock FW 1.1.1).
 #
 # Usage:  ./pack.sh [Image] [output.img]
 #   Image       default: <repo>/dist/Image (from scripts/build.sh)
@@ -20,13 +20,13 @@ REL=$(grep -a -m1 -oE 'Linux version [0-9][^ ]*' "$IMG" | head -1 | cut -d' ' -f
 [ -n "$REL" ] || die "cannot read kernel release from $IMG"
 OUTIMG=${2:-$(dirname "$IMG")/M21-boot-$REL.img}
 
-# Values copied from the stock FW 1.1.0 boot.img header and AVB footer.
+# Values copied from the stock FW 1.1.1 boot.img header and AVB footer (1.1.0 differs only in the salt and fingerprint).
 python3 "$MKBOOTIMG_DIR/mkbootimg.py" --header_version 4 --kernel "$IMG" \
   --os_version 13.0.0 --os_patch_level 2023-02 --output "$OUTIMG"
 python3 "$AVBTOOL" add_hash_footer --image "$OUTIMG" --partition_name boot --partition_size 100663296 \
-  --algorithm NONE --hash_algorithm sha256 --salt 0808e2c6451cd7de58ae6013ad20c00d61ebd1933d74707e114a870a34fce622 \
+  --algorithm NONE --hash_algorithm sha256 --salt d3967db3d410da1da4592622ded54b5f7d8e530b900c3ac27159cc2efc44a879 \
   --rollback_index 0 --rollback_index_location 0 --flags 0 \
-  --prop com.android.build.boot.fingerprint:qti/bengal_515/bengal_515:13/TKQ1.230110.001/fiio11111908:user/dev-keys \
+  --prop com.android.build.boot.fingerprint:qti/bengal_515/bengal_515:13/TKQ1.230110.001/fiio12080541:user/dev-keys \
   --prop com.android.build.boot.os_version:13 --prop com.android.build.boot.security_patch:2023-02-05
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

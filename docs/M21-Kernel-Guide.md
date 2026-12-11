@@ -2,7 +2,7 @@
 
 > 作者：Claude Opus 5.5
 > 日期：2026-11-23
-> 適用：FiiO M21（Snapdragon 680 / SM6225），韌體 FW 1.1.0（Android 13）
+> 適用：FiiO M21（Snapdragon 680 / SM6225），韌體 FW 1.1.0、1.1.1（Android 13）
 
 本文件說明如何從公開的 Android Common Kernel（ACK）源碼，建置一個能在 FiiO M21 上正常開機、並和原廠全部驅動模組相容的 kernel。後半部完整記錄這個 kernel 從「無法開機」到「正常開進 Android」的除錯過程、使用的方法和每一步的依據。
 
@@ -70,7 +70,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 項目 | 內容 |
 |---|---|
-| 原廠 kernel | `5.15.41-android13-8-gf7d0984aa5e2-dirty`。基底是 ACK，但 FiiO 有修改：commit `f7d0984aa5e2` 不在 AOSP 公開源碼中 |
+| 原廠 kernel | `5.15.41-android13-8-gf7d0984aa5e2-dirty`（FW 1.1.1：`-g41a5566ef7b6-dirty`，見 2.4 節）。基底是 ACK，但 FiiO 有修改：這些 commit 不在 AOSP 公開源碼中 |
 | boot.img | header v4，只有 kernel（ramdisk 大小 0），cmdline 空白，`os_version 13.0.0`、`os_patch_level 2023-02`，結尾有 AVB hash footer（分區 100,663,296 bytes，algorithm NONE） |
 | 模組分布 | vendor_boot ramdisk 259 個（first-stage 載入清單 87 行）、vendor_dlkm 227 個、system_dlkm 2 個（zram、zsmalloc） |
 | 模組簽章 | vendor 的 486 個 `.ko` 都沒有簽章 |
@@ -80,7 +80,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 項目 | 必須符合？ | 怎麼檢查 | 不符合時 |
 |---|---|---|---|
-| 韌體 FW 1.1.0 | **必須** | `adb shell getprop ro.product.version` | **停止**。原廠模組的 ABI 只對 1.1.0 驗證過；其他版本要先用該版韌體重做第 4、6 節的驗證 |
+| 韌體 FW 1.1.0 或 1.1.1 | **必須** | `adb shell getprop ro.product.version` | **停止**。原廠模組的 ABI 只對 1.1.0、1.1.1 驗證過；其他版本要先用該版韌體重做第 4、6 節的驗證 |
 | bootloader 已解鎖 | **必須** | `fastboot getvar unlocked`，或 `adb shell getprop ro.boot.flash.locked`（0 表示已解鎖） | **停止**。上鎖的 bootloader 不接受未簽章的 boot 映像。解鎖會清除資料，也不在本文範圍內 |
 | A/B 分區 | **必須** | `adb shell getprop ro.boot.slot_suffix` 有值 | 停止，第 7 節的流程是以 A/B 為前提寫的 |
 | 備份用的 root | 建議 | 見 7.3 | 沒有 root 時，改用韌體裡的原廠 boot 作為還原依據（7.3） |
@@ -124,6 +124,15 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 3. **模組簽章／PROTECT**：原廠開著 `MODULE_SIG=y` 和 `MODULE_SIG_PROTECT=y`。我們的 kernel 沒有 FiiO 的金鑰，所以直接關閉。
 4. **gpio_keys**：原廠改過內建的 `gpio_keys.c`（依原廠 kernel 反組譯還原）。標籤為 `pre_key`、`next_key`、`play_key` 的按鍵狀態要反轉，否則按下時送出放開，播放/暫停要按兩次。另外有 SystemUI 用來實作 HOLD 的 `key_hold`（bit0 開啟，bit1–6 分別擋上一首、下一首、播放/暫停、音量+、音量-、功能鍵），以及對調上下首與音量鍵的 `change_key_code`。
 
+### 2.4 FW 1.1.1 的差異
+
+2026-12-11 把 FW 1.1.1 的 OTA（`M21-update-1.1.1.zip`，build `eng.fiio.20261208`，SHA-256 `6b15cb85…0ee706f1`）和 1.1.0 逐項比對：
+
+- **kernel**：版本字串變成 `5.15.41-android13-8-g41a5566ef7b6-dirty`，config 相同。從兩版 Image 解出 kallsyms（約 152,000 個符號）比對函式大小，只有 `u_audio_iso_complete`（USB 音訊 gadget，M21 當 USB DAC 接電腦時使用）多了 28 bytes：取樣率變更的處理改成只在第一個請求、而且傳輸成功又有資料時才執行。這段是 FiiO 自己加進 `u_audio.c` 的程式碼（例如 `get_freq_from_index`），1.1.0 就有，ACK 沒有，本 kernel 也沒有，所以 1.1.1 不需要對應的 kernel 補丁。也因此，M21 當 USB DAC 時，本 kernel 的行為可能和原廠不同，目前還沒有實測。
+- **boot.img**：header 參數相同；AVB footer 只換了 salt 和 fingerprint（`fiio12080541`），`scripts/pack.sh` 已改用 1.1.1 的值。
+- **模組**：311 個模組名稱、vendor_boot 與 vendor_dlkm 的載入清單和封鎖清單、`modules.dep`、vendor_boot 的 dtb 與 bootconfig 都相同。`compare-vendor-modules.py`（`vendor-modules` 分支）比對結果：305 個相同，6 個有修改：`dwc3_msm`（`dwc3_gadget_run_stop` 變大，多導入 `sched_set_fifo`）、`snd_usb_audio_qmi`、`fiio_charger_manager`、`fiio_gpio_key`、`goodix_gt9xx_ts`、`hynitron_touch`。
+- **相容性**：用 `verify-all-modules.py` 對本 kernel（5.15.223 一般版）的 `vmlinux.symvers` 驗證 1.1.1 的全部 488 個模組檔：0 個錯誤，PASS。唯一的警告和 1.1.0 相同（`btpower` 導入的 `cnss_utils_update_device_type` 沒有版本記錄）。這是靜態檢查，還沒有在跑 1.1.1 的裝置上實測。
+
 ---
 
 ## 3. 環境（WSL2 CentOS Stream 10）
@@ -165,8 +174,10 @@ cd ~/m21-gki-kernel                    # 第 6、7 節的 scripts/ 都在這裡�
 
 ```bash
 mkdir -p ~/m21-fw && cd ~/m21-fw
-curl -fL -C - -o M21-update-1.1.0.zip 'https://m21pack.oss-cn-beijing.aliyuncs.com/1.0.9/M21-update-1.1.0.zip'
-unzip -o M21-update-1.1.0.zip payload.bin
+curl -fL -C - -o M21-update-1.1.1.zip 'https://m21pack.oss-cn-beijing.aliyuncs.com/1.1.0/M21-update-1.1.1.zip'
+echo '6b15cb85633794e3f7ca77d706cb91d933789680de567c8b8f0a6c6a0ee706f1  M21-update-1.1.1.zip' | sha256sum -c
+unzip -o M21-update-1.1.1.zip payload.bin
+# FW 1.1.0：https://m21pack.oss-cn-beijing.aliyuncs.com/1.0.9/M21-update-1.1.0.zip
 curl -fL -o pdg.tar.gz https://github.com/ssut/payload-dumper-go/releases/download/1.2.2/payload-dumper-go_1.2.2_linux_amd64.tar.gz
 tar xzf pdg.tar.gz
 ./payload-dumper-go -partitions boot,vendor_boot,vendor_dlkm,system_dlkm,init_boot -o extracted payload.bin
@@ -330,7 +341,7 @@ python3 ~/tools/avbtool.py add_hash_footer --image ~/m21-boot.img --partition_na
 
 ```bash
 mkdir -p /mnt/c/m21 && cp ~/m21-boot.img ~/m21-fw/extracted/boot.img /mnt/c/m21/
-mv /mnt/c/m21/boot.img /mnt/c/m21/stock-boot-fw1.1.0.img      # 原廠 boot，最後一道還原手段
+mv /mnt/c/m21/boot.img /mnt/c/m21/stock-boot-fw1.1.1.img      # 原廠 boot，最後一道還原手段
 ```
 
 ```powershell
@@ -349,7 +360,7 @@ adb pull /sdcard/Download/boot_a-backup.img
 (Get-Item boot_a-backup.img).Length                          # 應為 100663296
 ```
 
-- **如果沒有 root**：無法備份目前的 boot。這時的還原依據，是 7.2 從韌體解出的原廠 `stock-boot-fw1.1.0.img`。它只適用於裝置正在跑 **FW 1.1.0** 的情況，而且沒有任何 root 修補。
+- **如果沒有 root**：無法備份目前的 boot。這時的還原依據，是 7.2 從韌體解出的原廠 `stock-boot-fw1.1.1.img`。它只適用於裝置正在跑 **FW 1.1.1** 的情況（跑 1.1.0 時，要用 1.1.0 韌體解出的 boot），而且沒有任何 root 修補。
 - **如果原本的 boot 是 APatch 修補過的**：備份檔保留了修補，可以用它還原；但寫入新 kernel 後 root 就會消失。
 
 ### 7.4 暫啟（不寫入任何分區）
@@ -402,7 +413,7 @@ fastboot reboot
 
 **slot 和 7.3 不同時，立刻停止，不要寫入。**如果某個 slot 連續多次開機失敗，bootloader 可能自動改用另一個 slot；本專案除錯期間，裝置確實從 `_b` 變成 `_a`。另一個 slot 你沒有備份，上面的韌體版本也可能不同，例如 OTA 只更新了其中一個。這時請：
 1. 執行 `fastboot reboot`，讓裝置進入目前 slot 的系統；
-2. 用 `getprop ro.product.version` 確認這個 slot 的韌體是不是 FW 1.1.0。不是就停止，因為本文只驗證過 1.1.0；
+2. 用 `getprop ro.product.version` 確認這個 slot 的韌體是不是 FW 1.1.0 或 1.1.1。不是就停止，因為本文只驗證過這兩版；
 3. 從 7.3 開始，對這個 slot 重新備份、重新暫啟，再寫入。
 
 ### 7.6 還原與救援
@@ -425,7 +436,7 @@ fastboot reboot
 3. **寫回寫入過的那個 slot**：不論 `current-slot` 顯示什麼，都明確指定 `boot_a`：
 
    ```powershell
-   fastboot flash boot_a boot_a-backup.img        # 沒有備份時，用 stock-boot-fw1.1.0.img（只適用於 FW 1.1.0）
+   fastboot flash boot_a boot_a-backup.img        # 沒有備份時，用 stock-boot-fw1.1.1.img（只適用於 FW 1.1.1）
    ```
 
 4. **確保從原本的 slot 開機**

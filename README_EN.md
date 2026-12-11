@@ -1,6 +1,6 @@
 # FiiO M21 GKI kernel
 
-A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13), built from Google's Android Common Kernel `android13-5.15`. It loads all of the stock vendor modules unmodified.
+A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0 and 1.1.1, Android 13), built from Google's Android Common Kernel `android13-5.15`. It loads all of the stock vendor modules unmodified.
 
 The kernel can directly replace the stock boot partition. For complete build instructions and the debugging record, see [docs/M21-Kernel-Guide_EN.md](docs/M21-Kernel-Guide_EN.md).
 
@@ -29,7 +29,7 @@ The kernel can directly replace the stock boot partition. For complete build ins
 - Linux or WSL2 with `git make bc bison flex perl python3 openssl-devel elfutils-libelf-devel dwarves cpio lz4 kmod` installed.
 - AOSP prebuilt clang **r450784e** in `~/toolchains/clang-r450784e` (see Section 3 of the guide for download instructions).
 - AOSP [mkbootimg](https://android.googlesource.com/platform/system/tools/mkbootimg) and [avbtool.py](https://android.googlesource.com/platform/external/avb), under `~/tools/` by default.
-- The stock FW 1.1.0 `payload.bin` and the images extracted from it, placed in `~/m21-fw/` (see Section 4 of the guide). These are needed only for module verification.
+- The stock FW 1.1.1 (or 1.1.0) `payload.bin` and the images extracted from it, placed in `~/m21-fw/` (see Section 4 of the guide). These are needed only for module verification. Section 2.4 of the guide lists what changed in 1.1.1.
 
 ## Build
 

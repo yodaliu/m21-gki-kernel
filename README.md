@@ -1,6 +1,6 @@
 # FiiO M21 GKI kernel
 
-A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13), built from Google's Android Common Kernel `android13-5.15`. It loads all of the stock vendor modules unmodified.
+A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0 and 1.1.1, Android 13), built from Google's Android Common Kernel `android13-5.15`. It loads all of the stock vendor modules unmodified.
 
 這個專案從 Google 的 ACK `android13-5.15` 建置 FiiO M21 可用的 kernel。它可以直接替換原廠 boot 分區，原廠的全部驅動模組都能照常載入，不需要任何修改。完整的建置說明與除錯紀錄見 [docs/M21-Kernel-Guide.md](docs/M21-Kernel-Guide.md)。
 
@@ -29,7 +29,7 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0, Android 13)
 - Linux 或 WSL2，並安裝 `git make bc bison flex perl python3 openssl-devel elfutils-libelf-devel dwarves cpio lz4 kmod`。
 - AOSP prebuilt clang **r450784e**，放在 `~/toolchains/clang-r450784e`（下載方式見指南第 3 節）。
 - AOSP 的 [mkbootimg](https://android.googlesource.com/platform/system/tools/mkbootimg) 和 [avbtool.py](https://android.googlesource.com/platform/external/avb)，預設路徑為 `~/tools/`。
-- 原廠 FW 1.1.0 的 `payload.bin`，以及從中解出的映像，放在 `~/m21-fw/`（見指南第 4 節）。只有驗證模組時需要。
+- 原廠 FW 1.1.1（或 1.1.0）的 `payload.bin`，以及從中解出的映像，放在 `~/m21-fw/`（見指南第 4 節）。只有驗證模組時需要。1.1.1 和 1.1.0 的差異見指南 2.4 節。
 
 ## 建置
 
