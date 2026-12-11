@@ -22,7 +22,7 @@ This document accompanies the **`m21-gki-kernel`** repository: <https://github.c
 | File | Purpose |
 |---|---|
 | `UPSTREAM` | The upstream ACK branch and commit, and the built-in KernelSU version |
-| `patches/` | The four source patches in Section 5 (the fourth is an optional hook for built-in KernelSU) |
+| `patches/` | The source patches in Section 5 (0004 is an optional hook for built-in KernelSU; 0005 onwards restore FiiO's other changes) |
 | `config/m21.config` | The final config produced in Section 5 |
 | `kmi/vmlinux.symvers` | KMI reference file for checking whether CRCs have changed |
 | `scripts/build.sh`, `scripts/pack.sh` | Automate the building and packaging in Sections 5–7 |
@@ -47,8 +47,8 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 |---|---|
 | Kernel source | ACK development branch `android13-5.15`, commit `066e7fc4f2dc86811e84d673b3f9a3955c6c569c` (Linux 5.15.223, KMI generation 8), recorded in the repository's `UPSTREAM`. The debugging in Section 8 was done on the earlier `3540cf72` (5.15.220); its conclusions still apply |
 | Compiler | AOSP prebuilt clang r450784e (clang 14.0.7), the same as stock |
-| Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled** |
-| Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU |
+| Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled**; NTFS (read-only) and the Quectel information driver are built in, as in stock |
+| Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU ⑤–⑪ FiiO's other changes to the kernel itself (see Section 2.5) |
 | Key finding | The stock kernel has the `i2c-gpio` driver built in, but the stock `/proc/config.gz` shows `# CONFIG_I2C_GPIO is not set`. Without this driver, both USB/charging failures and resets during boot occur; see Section 8 |
 | Test results | See Section 1.1 |
 
@@ -61,7 +61,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 | Slim kernel + built-in KernelSU + rebuilt modules (patches ①–④) | Only boot is flashed (the other partitions already hold the rebuilt modules). 310 modules load, 0 boot WARNINGs; Wi‑Fi, Bluetooth, USB, charging, audio, the keys and touch work; after installing the KernelSU Manager, `su` gives root |
 | Without patch ③ | Boots normally, but play/pause needs two presses |
 
-**Not yet tested over a long period**: suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off pass. FW 1.1.1 has had the offline verification only (see Section 2.4).
+**Not yet tested over a long period**: suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off pass. FW 1.1.1 has had the offline verification only (see Section 2.4). Patches ⑤–⑪ have only been built and KMI-checked.
 
 ---
 
@@ -127,10 +127,34 @@ Thus, “all modules are compatible” means that all 488 files passed static AB
 
 The FW 1.1.1 OTA (`M21-update-1.1.1.zip`, build `eng.fiio.20261208`, SHA-256 `6b15cb85…0ee706f1`) was compared with 1.1.0 item by item, with these results:
 
-- **Kernel**: the version string is now `5.15.41-android13-8-g41a5566ef7b6-dirty`; the config is the same. Comparing function sizes from the kallsyms of both Images (about 152,000 symbols) shows only one change: `u_audio_iso_complete` (the USB audio gadget, used when the M21 is a USB DAC for a computer) grew by 28 bytes, so that the sample-rate change is handled only on the first request, and only when the transfer succeeded and carried data. That code is FiiO's own addition to `u_audio.c` (for example `get_freq_from_index`). It is already in 1.1.0, but not in ACK or in this kernel, so 1.1.1 needs no matching kernel patch. It also means that this kernel may behave differently from stock when the M21 is a USB DAC; that has not been tested yet.
+- **Kernel**: the version string is now `5.15.41-android13-8-g41a5566ef7b6-dirty`; the config is the same. Comparing function sizes from the kallsyms of both Images (about 152,000 symbols) shows only one change: `u_audio_iso_complete` (the USB audio gadget, used when the M21 is a USB DAC for a computer) grew by 28 bytes, so that the sample-rate change is handled only on the first request, and only when the transfer succeeded and carried data. That code is FiiO's own addition to `u_audio.c` (for example `get_freq_from_index`) and is not in ACK; patch 0005 restores the whole USB DAC function as of 1.1.1 (see Section 2.5).
 - **boot.img**: the header arguments are the same; only the salt and the fingerprint (`fiio12080541`) in the AVB footer changed, and `scripts/pack.sh` uses the 1.1.1 values.
 - **Modules**: the 311 module names, the vendor_boot and vendor_dlkm load lists and blocklists, `modules.dep`, and the vendor_boot dtb and bootconfig are all the same. `compare-vendor-modules.py` (on the `vendor-modules` branch) finds 305 identical modules and 6 changed ones: `dwc3_msm` (`dwc3_gadget_run_stop` grew and it also imports `sched_set_fifo`), `snd_usb_audio_qmi`, `fiio_charger_manager`, `fiio_gpio_key`, `goodix_gt9xx_ts` and `hynitron_touch`.
 - **Compatibility**: `verify-all-modules.py` checks all 488 module files of 1.1.1 against the `vmlinux.symvers` of this kernel (regular 5.15.223): 0 errors, PASS. The only warning is the same as on 1.1.0 (`btpower` imports `cnss_utils_update_device_type` without a version record). This is a static check; it has not been tested on a device running 1.1.1 yet.
+
+### 2.5 Changes to the stock kernel itself
+
+FiiO has not published its kernel source, so the changes to the kernel itself (not the `.ko` modules) were found like this:
+
+1. Extract the config embedded in the stock Image (`scripts/extract-ikconfig`) and build Qualcomm 5.15.41 (`KERNEL.PLATFORM.2.0.r12-01500`, the public source closest to FiiO's starting point) with it as the baseline.
+2. Compare the presence and size of about 63,000 functions on both sides, then disassemble the differences, and compare the strings that only the stock kernel has and the source line numbers in initcall names.
+
+Results (for 1.1.1):
+
+| Change | What it does | This kernel |
+|---|---|---|
+| USB audio gadget (`f_uac2.c`, `u_audio.c`) | The M21 as a USB DAC: more sample rates, DSD, and `UAC_STATE`/`UAC_SRATE`/`UAC_FORMAT` uevents for FiiO's `fiiouac` when the rate changes | Patch 0005 |
+| `gpio_keys.c` | HOLD lock and play key handling | Patch 0003 |
+| ALSA PCM rates | Adds the 705.6 kHz and 768 kHz rate bits (bits 15 and 16) | Patch 0006 |
+| `hcd.c` | Sends a `USBHOST=OnLine/OffLine` uevent when a USB host controller comes up or goes away | Patch 0007 |
+| `xhci.c` | Stops polling once the controller is being removed (upstream fix from v6.4) | Patch 0008 |
+| `mmc/core` | Waits and retries when CMD6 fails, waits 100 ms more after switching to HS400, delays the microSD detection at boot by 2 s | Patch 0009 |
+| `devio.c` (usbfs) | When an app took an external USB DAC through usbfs, gives the interface back to `snd-usb-audio` when it closes the device | Patch 0010 |
+| Quectel `quectel_devinfo` | `/proc/quec_*`: eMMC size, life time, health and PMIC names | Patch 0011 |
+| Drivers the config does not show | `i2c-gpio`, NTFS (read-only) | Enabled in the config |
+| Extra log messages only | ASoC errors such as `fmt_single_name`, UFS init messages | Not restored |
+
+The other differences come from Qualcomm and ACK version differences or compiler inlining, not from FiiO.
 
 ---
 
@@ -243,6 +267,20 @@ Without it, the play/pause, previous and next keys report inverted state, and pl
 
 **Patch 4 (optional): `drivers/Kconfig`, `drivers/Makefile`**
 Reads KernelSU's Kconfig only when `drivers/kernelsu` exists, so KernelSU can be built into the kernel; without that link the build is unchanged. See "Built-in KernelSU" in the README.
+
+**Patches 5–11: FiiO's other changes to the kernel itself** (recovered by disassembling the stock 1.1.1 kernel; Section 2.5 lists them)
+
+| Patch | Files | What it does |
+|---|---|---|
+| 0005 | `drivers/usb/gadget/function/f_uac2.c`, `u_audio.c`, `u_uac2.h` | USB DAC mode |
+| 0006 | `include/sound/pcm.h`, `sound/core/pcm_native.c` | 705.6 kHz and 768 kHz rates |
+| 0007 | `drivers/usb/core/hcd.c` | `USBHOST=OnLine/OffLine` uevent |
+| 0008 | `drivers/usb/host/xhci.c`, `xhci.h` | Stop polling a controller that is being removed (upstream v6.4) |
+| 0009 | `drivers/mmc/core/` | eMMC and microSD timing changes |
+| 0010 | `drivers/usb/core/devio.c` | Give external USB DACs back to `snd-usb-audio` when usbfs closes them; `usbcore.usbfs_audio_rebind=0` turns it off |
+| 0011 | `drivers/misc/quectel_devinfo.c` | `/proc/quec_*`, needs `CONFIG_QUECTEL_DEVINFO=y` |
+
+These patches only add or change code that is not exported, so the KMI check still gives `crc_diff=0`.
 
 **Config**
 

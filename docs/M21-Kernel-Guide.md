@@ -22,7 +22,7 @@
 | 檔案 | 用途 |
 |---|---|
 | `UPSTREAM` | 上游 ACK 的分支與 commit，以及內建 KernelSU 的版本 |
-| `patches/` | 第 5 節的四個源碼補丁（第 4 個是選用的 KernelSU 掛勾） |
+| `patches/` | 第 5 節的源碼補丁（0004 是選用的 KernelSU 掛勾，0005 起補回 FiiO 的其他修改） |
 | `config/m21.config` | 第 5 節產生的最終 config |
 | `kmi/vmlinux.symvers` | KMI 參考檔，比對 CRC 是否改變 |
 | `scripts/build.sh`、`scripts/pack.sh` | 自動完成第 5–7 節的建置與打包 |
@@ -47,8 +47,8 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 |---|---|
 | kernel 源碼 | ACK 開發分支 `android13-5.15`，commit `066e7fc4f2dc86811e84d673b3f9a3955c6c569c`（Linux 5.15.223，KMI generation 8），記錄在 repo 的 `UPSTREAM`。第 8 節的除錯是在較早的 `3540cf72`（5.15.220）上做的，結論同樣適用 |
 | 編譯器 | AOSP prebuilt clang r450784e（clang 14.0.7），與原廠相同 |
-| config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`** |
-| 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 |
+| config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`**，並比照原廠內建 NTFS（唯讀）與 Quectel 資訊驅動 |
+| 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 ⑤–⑪ FiiO 在 kernel 本體的其他修改（見 2.5 節） |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
 | 實測結果 | 見 1.1 節 |
 
@@ -61,7 +61,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 | 精簡版＋內建 KernelSU＋重建模組（補丁 ①–④） | 只寫入 boot（其他分區已換成重建模組）。310 個模組載入，開機 WARNING 0 個；Wi‑Fi、藍牙、USB、充電、音訊、按鍵與觸控正常；安裝 KernelSU Manager 後 `su` 取得 root |
 | 少了補丁 ③ | 能正常開機，但播放/暫停要按兩次才會動作 |
 
-**還沒長時間測試**：休眠喚醒、長時間播放。短時間的 DSD 播放與關螢幕後喚醒正常。FW 1.1.1 只做了離線驗證（見 2.4 節）。
+**還沒長時間測試**：休眠喚醒、長時間播放。短時間的 DSD 播放與關螢幕後喚醒正常。FW 1.1.1 只做了離線驗證（見 2.4 節）。補丁 ⑤–⑪ 只做了建置與 KMI 比對。
 
 ---
 
@@ -127,10 +127,34 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 FW 1.1.1 的 OTA（`M21-update-1.1.1.zip`，build `eng.fiio.20261208`，SHA-256 `6b15cb85…0ee706f1`）和 1.1.0 逐項比對的結果：
 
-- **kernel**：版本字串變成 `5.15.41-android13-8-g41a5566ef7b6-dirty`，config 相同。從兩版 Image 解出 kallsyms（約 152,000 個符號）比對函式大小，只有 `u_audio_iso_complete`（USB 音訊 gadget，M21 當 USB DAC 接電腦時使用）多了 28 bytes：取樣率變更的處理改成只在第一個請求、而且傳輸成功又有資料時才執行。這段是 FiiO 自己加進 `u_audio.c` 的程式碼（例如 `get_freq_from_index`），1.1.0 就有，ACK 沒有，本 kernel 也沒有，所以 1.1.1 不需要對應的 kernel 補丁。也因此，M21 當 USB DAC 時，本 kernel 的行為可能和原廠不同，目前還沒有實測。
+- **kernel**：版本字串變成 `5.15.41-android13-8-g41a5566ef7b6-dirty`，config 相同。從兩版 Image 解出 kallsyms（約 152,000 個符號）比對函式大小，只有 `u_audio_iso_complete`（USB 音訊 gadget，M21 當 USB DAC 接電腦時使用）多了 28 bytes：取樣率變更的處理改成只在第一個請求、而且傳輸成功又有資料時才執行。這段是 FiiO 自己加進 `u_audio.c` 的程式碼（例如 `get_freq_from_index`），ACK 沒有；補丁 0005 依 1.1.1 還原了整個 USB DAC 功能（見 2.5 節）。
 - **boot.img**：header 參數相同；AVB footer 只換了 salt 和 fingerprint（`fiio12080541`），`scripts/pack.sh` 用的是 1.1.1 的值。
 - **模組**：311 個模組名稱、vendor_boot 與 vendor_dlkm 的載入清單和封鎖清單、`modules.dep`、vendor_boot 的 dtb 與 bootconfig 都相同。`compare-vendor-modules.py`（`vendor-modules` 分支）比對結果：305 個相同，6 個有修改：`dwc3_msm`（`dwc3_gadget_run_stop` 變大，多導入 `sched_set_fifo`）、`snd_usb_audio_qmi`、`fiio_charger_manager`、`fiio_gpio_key`、`goodix_gt9xx_ts`、`hynitron_touch`。
 - **相容性**：用 `verify-all-modules.py` 對本 kernel（5.15.223 一般版）的 `vmlinux.symvers` 驗證 1.1.1 的全部 488 個模組檔：0 個錯誤，PASS。唯一的警告和 1.1.0 相同（`btpower` 導入的 `cnss_utils_update_device_type` 沒有版本記錄）。這是靜態檢查，還沒有在跑 1.1.1 的裝置上實測。
+
+### 2.5 原廠 kernel 本體的修改
+
+FiiO 沒有公開 kernel 原始碼，所以用下面的方法找出 kernel 本體（不含 `.ko` 模組）的修改：
+
+1. 從原廠 Image 取出內嵌的 config（`scripts/extract-ikconfig`），用它編譯高通 5.15.41（`KERNEL.PLATFORM.2.0.r12-01500`，最接近 FiiO 起點的公開原始碼），當作比對基準。
+2. 比對兩邊約 6.3 萬個函式的有無與大小，再對差異做反組譯，並比對只出現在原廠的字串，以及 initcall 名稱裡的原始碼行號。
+
+結果（依 1.1.1）：
+
+| 修改 | 內容 | 本 kernel |
+|---|---|---|
+| USB 音訊 gadget（`f_uac2.c`、`u_audio.c`） | M21 當 USB DAC：多種取樣率、DSD、取樣率切換時送出 `UAC_STATE`／`UAC_SRATE`／`UAC_FORMAT` uevent 給 FiiO 的 `fiiouac` | 補丁 0005 |
+| `gpio_keys.c` | HOLD 鎖鍵與播放鍵處理 | 補丁 0003 |
+| ALSA PCM 取樣率 | 新增 705.6 kHz、768 kHz 兩個取樣率位元（bit 15、16） | 補丁 0006 |
+| `hcd.c` | USB host 上線、離線時送出 `USBHOST=OnLine/OffLine` uevent | 補丁 0007 |
+| `xhci.c` | 控制器移除中就停止輪詢（上游 v6.4 的修正） | 補丁 0008 |
+| `mmc/core` | CMD6 失敗時等待並重試、HS400 切換後多等 100 ms、開機時 microSD 偵測延後 2 秒 | 補丁 0009 |
+| `devio.c`（usbfs） | App 透過 usbfs 拿走外接 USB DAC 後，關閉時把介面還給 `snd-usb-audio` | 補丁 0010 |
+| Quectel `quectel_devinfo` | `/proc/quec_*`：eMMC 容量、壽命、健康度與 PMIC 名稱 | 補丁 0011 |
+| config 沒顯示的驅動 | `i2c-gpio`、NTFS（唯讀） | config 已開啟 |
+| 只多了 log | `fmt_single_name` 等 ASoC 錯誤訊息、UFS 初始化訊息 | 不補 |
+
+其餘差異是高通與 ACK 的版本差異或編譯器內聯造成的，不是 FiiO 的修改。
 
 ---
 
@@ -243,6 +267,20 @@ git -C ~/kernel-common am /path/to/m21-gki-kernel/patches/0003-Input-gpio-keys-r
 
 **補丁 4（選用）：`drivers/Kconfig`、`drivers/Makefile`**
 只在 `drivers/kernelsu` 存在時才讀取 KernelSU 的 Kconfig，讓 KernelSU 可以編進 kernel；沒有這個連結時建置結果不變。用法見 README 的「內建 KernelSU」。
+
+**補丁 5–11：FiiO 在 kernel 本體的其他修改**（依原廠 1.1.1 反組譯還原，清單見 2.5 節）
+
+| 補丁 | 檔案 | 內容 |
+|---|---|---|
+| 0005 | `drivers/usb/gadget/function/f_uac2.c`、`u_audio.c`、`u_uac2.h` | USB DAC 模式 |
+| 0006 | `include/sound/pcm.h`、`sound/core/pcm_native.c` | 705.6 kHz、768 kHz 取樣率 |
+| 0007 | `drivers/usb/core/hcd.c` | `USBHOST=OnLine/OffLine` uevent |
+| 0008 | `drivers/usb/host/xhci.c`、`xhci.h` | 控制器移除中停止輪詢（上游 v6.4） |
+| 0009 | `drivers/mmc/core/` | eMMC 與 microSD 的時序調整 |
+| 0010 | `drivers/usb/core/devio.c` | usbfs 關閉時把外接 USB DAC 還給 `snd-usb-audio`；`usbcore.usbfs_audio_rebind=0` 可以關掉 |
+| 0011 | `drivers/misc/quectel_devinfo.c` | `/proc/quec_*`，需要 `CONFIG_QUECTEL_DEVINFO=y` |
+
+這些補丁只新增或修改沒有導出的程式碼，KMI 比對照樣是 `crc_diff=0`。
 
 **config**
 

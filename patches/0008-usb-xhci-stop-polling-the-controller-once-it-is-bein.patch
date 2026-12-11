@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 23:35:08 +0800
+Subject: [PATCH] usb: xhci: stop polling the controller once it is being
+ removed
+
+The FiiO M21 stock kernel (5.15.41-android13-8) has xhci_handshake_check_state(),
+the helper upstream added in v6.4 ("usb: xhci: Implement
+xhci_handshake_check_state() helper"): a handshake that also gives up at
+once with -ENODEV when xhc_state has a given flag set. Without it, removing
+the host while xhci_reset() or a command ring abort polls a register can
+leave the caller spinning until the timeout.
+
+Rebuilt from the stock kernel's disassembly, which uses it with
+XHCI_STATE_REMOVING in xhci_reset() and xhci_abort_cmd_ring(). Stock also
+waits up to 10 seconds, not 5, for the command ring to stop; that is kept.
+The timeout is u64 to match xhci_handshake() here.
+---
+ drivers/usb/host/xhci-ring.c |  7 ++++---
+ drivers/usb/host/xhci.c      | 26 +++++++++++++++++++++++++-
+ drivers/usb/host/xhci.h      |  2 ++
+ 3 files changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/usb/host/xhci-ring.c b/drivers/usb/host/xhci-ring.c
+index cab1e6aeb..bd6304fec 100644
+--- a/drivers/usb/host/xhci-ring.c
++++ b/drivers/usb/host/xhci-ring.c
+@@ -412,13 +412,14 @@ static int xhci_abort_cmd_ring(struct xhci_hcd *xhci, unsigned long flags)
+ 	xhci_write_64(xhci, crcr | CMD_RING_ABORT, &xhci->op_regs->cmd_ring);
+ 
+ 	/* Section 4.6.1.2 of xHCI 1.0 spec says software should also time the
+-	 * completion of the Command Abort operation. If CRR is not negated in 5
++	 * completion of the Command Abort operation. If CRR is not negated in 10
+ 	 * seconds then driver handles it as if host died (-ENODEV).
+ 	 * In the future we should distinguish between -ENODEV and -ETIMEDOUT
+ 	 * and try to recover a -ETIMEDOUT with a host controller reset.
+ 	 */
+-	ret = xhci_handshake(&xhci->op_regs->cmd_ring,
+-			CMD_RING_RUNNING, 0, 5 * 1000 * 1000);
++	ret = xhci_handshake_check_state(xhci, &xhci->op_regs->cmd_ring,
++			CMD_RING_RUNNING, 0, 10 * 1000 * 1000,
++			XHCI_STATE_REMOVING);
+ 	if (ret < 0) {
+ 		xhci_err(xhci, "Abort failed to stop command ring: %d\n", ret);
+ 		xhci_halt(xhci);
+diff --git a/drivers/usb/host/xhci.c b/drivers/usb/host/xhci.c
+index 251cc3085..2e318d966 100644
+--- a/drivers/usb/host/xhci.c
++++ b/drivers/usb/host/xhci.c
+@@ -84,6 +84,29 @@ int xhci_handshake(void __iomem *ptr, u32 mask, u32 done, u64 timeout_us)
+ 	return ret;
+ }
+ 
++/*
++ * xhci_handshake_check_state - same as xhci_handshake but takes an additional
++ * exit_state parameter, and bails out with an error immediately when xhc_state
++ * has exit_state flag set.
++ */
++int xhci_handshake_check_state(struct xhci_hcd *xhci, void __iomem *ptr,
++		u32 mask, u32 done, u64 timeout_us, unsigned int exit_state)
++{
++	u32	result;
++	int	ret;
++
++	ret = readl_poll_timeout_atomic(ptr, result,
++				(result & mask) == done ||
++				result == U32_MAX ||
++				xhci->xhc_state & exit_state,
++				1, timeout_us);
++
++	if (result == U32_MAX || xhci->xhc_state & exit_state)
++		return -ENODEV;
++
++	return ret;
++}
++
+ /*
+  * Disable interrupts and begin the xHCI halting process.
+  */
+@@ -201,7 +224,8 @@ int xhci_reset(struct xhci_hcd *xhci, u64 timeout_us)
+ 	if (xhci->quirks & XHCI_INTEL_HOST)
+ 		udelay(1000);
+ 
+-	ret = xhci_handshake(&xhci->op_regs->command, CMD_RESET, 0, timeout_us);
++	ret = xhci_handshake_check_state(xhci, &xhci->op_regs->command,
++				CMD_RESET, 0, timeout_us, XHCI_STATE_REMOVING);
+ 	if (ret)
+ 		return ret;
+ 
+diff --git a/drivers/usb/host/xhci.h b/drivers/usb/host/xhci.h
+index 3ea69abff..841dbe74b 100644
+--- a/drivers/usb/host/xhci.h
++++ b/drivers/usb/host/xhci.h
+@@ -2125,6 +2125,8 @@ void xhci_free_container_ctx(struct xhci_hcd *xhci,
+ /* xHCI host controller glue */
+ typedef void (*xhci_get_quirks_t)(struct device *, struct xhci_hcd *);
+ int xhci_handshake(void __iomem *ptr, u32 mask, u32 done, u64 timeout_us);
++int xhci_handshake_check_state(struct xhci_hcd *xhci, void __iomem *ptr,
++		u32 mask, u32 done, u64 timeout_us, unsigned int exit_state);
+ void xhci_quiesce(struct xhci_hcd *xhci);
+ int xhci_halt(struct xhci_hcd *xhci);
+ int xhci_start(struct xhci_hcd *xhci);
+-- 
+2.52.0
+

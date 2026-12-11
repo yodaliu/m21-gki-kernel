@@ -1,0 +1,2339 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 22:23:38 +0800
+Subject: [PATCH] usb: gadget: f_uac2: restore the FiiO M21 USB DAC function
+
+USB DAC mode on the FiiO M21 relies on changes the stock kernel
+(5.15.41-android13-8) makes to f_uac2 and u_audio. With the upstream
+function the host enumerates the device but nothing plays: the vendor
+service (fiiouac) only starts its capture-to-DAC bridge when it receives
+UAC_STATE/UAC_SRATE/UAC_FORMAT uevents, which upstream never sends.
+
+Rebuilt from the stock kernel's disassembly:
+
+- f_uac2 becomes a host-to-device only function: an audio control
+  interface (clock source 3, input terminal 1, headphone output terminal
+  2, no feature unit) and one streaming interface with alternate settings
+  0 (zero bandwidth), 1 (PCM, also DoP) and 2 (Type I raw data, native
+  DSD); adaptive isochronous OUT endpoint, no feedback endpoint;
+- the clock reports nine discrete rates, 32 kHz to 384 kHz; SET_CUR of
+  the rate is accepted but not used;
+- u_audio takes the capture rate from the size of the first data packet
+  after streaming starts, stores it in the function options and the
+  audio parameters, then queues a uevent;
+- a misc device "usb_dac" sends KOBJ_CHANGE uevents with
+  UAC_STATE=START, UAC_SRATE=<Hz> and UAC_FORMAT=PCM|DSD, UAC_STATE=STOP
+  (UAC_SRATE=0, UAC_FORMAT=UNKNOW) when the function is disabled or
+  unbound, and UAC_SETUP=TRUE after the host first selects an alternate
+  setting;
+- defaults: 2 channels, 48 kHz, 4-byte samples, 64 requests; configfs
+  keeps p_/c_chmask, p_/c_srate, p_/c_ssize and req_number and adds
+  product_name, which replaces the function's strings. The upstream
+  feedback, sync and volume/mute attributes are gone, as in stock.
+
+Unlike stock, the misc device is registered once rather than per
+function instance, and freeing an instance cancels its pending uevent
+work and frees product_name. u_audio only derives the rate when the
+function is uac2_func.
+---
+ drivers/usb/gadget/function/f_uac2.c  | 1646 +++++--------------------
+ drivers/usb/gadget/function/u_audio.c |   71 ++
+ drivers/usb/gadget/function/u_uac2.h  |   49 +-
+ 3 files changed, 401 insertions(+), 1365 deletions(-)
+
+diff --git a/drivers/usb/gadget/function/f_uac2.c b/drivers/usb/gadget/function/f_uac2.c
+index 673258349..64f8ff2c5 100644
+--- a/drivers/usb/gadget/function/f_uac2.c
++++ b/drivers/usb/gadget/function/f_uac2.c
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0+
+ /*
+- * f_uac2.c -- USB Audio Class 2.0 Function
++ * f_uac2.c -- USB Audio Class 2.0 Function, FiiO M21 USB DAC variant
+  *
+  * Copyright (C) 2011
+  *    Yadwinder Singh (yadi.brar01@gmail.com)
+@@ -8,67 +8,49 @@
+  *
+  * Copyright (C) 2020
+  *    Ruslan Bilovol (ruslan.bilovol@gmail.com)
++ *
++ * The FiiO M21 stock kernel replaces the upstream function with a host-to-
++ * device only one that its USB DAC service (fiiouac) depends on.  Rebuilt
++ * from the stock kernel's disassembly:
++ *
++ * - one OUT streaming interface with three alternate settings: 0 (no
++ *   bandwidth), 1 (PCM, also DoP) and 2 (native DSD, raw data format);
++ *   adaptive isochronous endpoint, no feedback endpoint, no feature unit;
++ * - a programmable internal clock that reports nine sampling rates from
++ *   32 kHz to 384 kHz; the rate actually used is taken from the size of the
++ *   first data packet after streaming starts (u_audio.c);
++ * - a misc device "usb_dac" that sends the change uevents fiiouac waits for:
++ *   UAC_STATE=START|STOP, UAC_SRATE=<Hz>, UAC_FORMAT=PCM|DSD|UNKNOW and, once
++ *   after the host first selects an alternate setting, UAC_SETUP=TRUE;
++ * - a "product_name" attribute that replaces the function's strings.
++ *
++ * USB-OUT -> IT_1 -> OT_2 -> ALSA_Capture, clocked by CLK_3.
+  */
+ 
+ #include <linux/usb/audio.h>
+ #include <linux/usb/audio-v2.h>
+ #include <linux/module.h>
++#include <linux/miscdevice.h>
++#include <linux/workqueue.h>
++#include <linux/kobject.h>
+ 
+ #include "u_audio.h"
+ #include "u_uac2.h"
+ 
+-/* UAC2 spec: 4.1 Audio Channel Cluster Descriptor */
+-#define UAC2_CHANNEL_MASK 0x07FFFFFF
+-
+-/*
+- * The driver implements a simple UAC_2 topology.
+- * USB-OUT -> IT_1 -> FU -> OT_3 -> ALSA_Capture
+- * ALSA_Playback -> IT_2 -> FU -> OT_4 -> USB-IN
+- * Capture and Playback sampling rates are independently
+- *  controlled by two clock sources :
+- *    CLK_5 := c_srate, and CLK_6 := p_srate
+- */
+-#define USB_OUT_CLK_ID	(out_clk_src_desc.bClockID)
+-#define USB_IN_CLK_ID	(in_clk_src_desc.bClockID)
+-#define USB_OUT_FU_ID	(out_feature_unit_desc->bUnitID)
+-#define USB_IN_FU_ID	(in_feature_unit_desc->bUnitID)
+-
+-#define CONTROL_ABSENT	0
+ #define CONTROL_RDONLY	1
+ #define CONTROL_RDWR	3
+ 
+ #define CLK_FREQ_CTRL	0
+ #define CLK_VLD_CTRL	2
+-#define FU_MUTE_CTRL	0
+-#define FU_VOL_CTRL	2
+-
+-#define COPY_CTRL	0
+-#define CONN_CTRL	2
+-#define OVRLD_CTRL	4
+-#define CLSTR_CTRL	6
+-#define UNFLW_CTRL	8
+-#define OVFLW_CTRL	10
+-
+-#define EPIN_EN(_opts) ((_opts)->p_chmask != 0)
+-#define EPOUT_EN(_opts) ((_opts)->c_chmask != 0)
+-#define FUIN_EN(_opts) (EPIN_EN(_opts) \
+-				&& ((_opts)->p_mute_present \
+-				|| (_opts)->p_volume_present))
+-#define FUOUT_EN(_opts) (EPOUT_EN(_opts) \
+-				&& ((_opts)->c_mute_present \
+-				|| (_opts)->c_volume_present))
+-#define EPOUT_FBACK_IN_EN(_opts) ((_opts)->c_sync == USB_ENDPOINT_SYNC_ASYNC)
++
++#define USB_OUT_IT_ID	1
++#define IO_OUT_OT_ID	2
++#define USB_OUT_CLK_ID	3
+ 
+ struct f_uac2 {
+ 	struct g_audio g_audio;
+ 	u8 ac_intf, as_in_intf, as_out_intf;
+ 	u8 ac_alt, as_in_alt, as_out_alt;	/* needed for get_alt() */
+-
+-	struct usb_ctrlrequest setup_cr;	/* will be used in data stage */
+-
+-	/* Interrupt IN endpoint of AC interface */
+-	struct usb_ep	*int_ep;
+-	atomic_t	int_count;
+ };
+ 
+ static inline struct f_uac2 *func_to_uac2(struct usb_function *f)
+@@ -76,51 +58,31 @@ static inline struct f_uac2 *func_to_uac2(struct usb_function *f)
+ 	return container_of(f, struct f_uac2, g_audio.func);
+ }
+ 
+-static inline
+ struct f_uac2_opts *g_audio_to_uac2_opts(struct g_audio *agdev)
+ {
+ 	return container_of(agdev->func.fi, struct f_uac2_opts, func_inst);
+ }
+ 
+-static int afunc_notify(struct g_audio *agdev, int unit_id, int cs);
+-
+ /* --------- USB Function Interface ------------- */
+ 
+ enum {
+ 	STR_ASSOC,
+ 	STR_IF_CTRL,
+-	STR_CLKSRC_IN,
+ 	STR_CLKSRC_OUT,
+ 	STR_USB_IT,
+-	STR_IO_IT,
+-	STR_USB_OT,
+ 	STR_IO_OT,
+-	STR_FU_IN,
+-	STR_FU_OUT,
+ 	STR_AS_OUT_ALT0,
+ 	STR_AS_OUT_ALT1,
+-	STR_AS_IN_ALT0,
+-	STR_AS_IN_ALT1,
+ };
+ 
+-static char clksrc_in[8];
+-static char clksrc_out[8];
+-
+ static struct usb_string strings_fn[] = {
+-	[STR_ASSOC].s = "Source/Sink",
+-	[STR_IF_CTRL].s = "Topology Control",
+-	[STR_CLKSRC_IN].s = clksrc_in,
+-	[STR_CLKSRC_OUT].s = clksrc_out,
+-	[STR_USB_IT].s = "USBH Out",
+-	[STR_IO_IT].s = "USBD Out",
+-	[STR_USB_OT].s = "USBH In",
+-	[STR_IO_OT].s = "USBD In",
+-	[STR_FU_IN].s = "Capture Volume",
+-	[STR_FU_OUT].s = "Playback Volume",
+-	[STR_AS_OUT_ALT0].s = "Playback Inactive",
+-	[STR_AS_OUT_ALT1].s = "Playback Active",
+-	[STR_AS_IN_ALT0].s = "Capture Inactive",
+-	[STR_AS_IN_ALT1].s = "Capture Active",
++	[STR_ASSOC].s = "FiiO M11S",
++	[STR_IF_CTRL].s = "FiiO M11S",
++	[STR_CLKSRC_OUT].s = "Internal Clock",
++	[STR_USB_IT].s = "FiiO M11S",
++	[STR_IO_OT].s = "FiiO M11S",
++	[STR_AS_OUT_ALT0].s = "FiiO M11S",
++	[STR_AS_OUT_ALT1].s = "FiiO M11S",
+ 	{ },
+ };
+ 
+@@ -139,7 +101,7 @@ static struct usb_interface_assoc_descriptor iad_desc = {
+ 	.bDescriptorType = USB_DT_INTERFACE_ASSOCIATION,
+ 
+ 	.bFirstInterface = 0,
+-	.bInterfaceCount = 3,
++	.bInterfaceCount = 2,
+ 	.bFunctionClass = USB_CLASS_AUDIO,
+ 	.bFunctionSubClass = UAC2_FUNCTION_SUBCLASS_UNDEFINED,
+ 	.bFunctionProtocol = UAC_VERSION_2,
+@@ -151,33 +113,21 @@ static struct usb_interface_descriptor std_ac_if_desc = {
+ 	.bDescriptorType = USB_DT_INTERFACE,
+ 
+ 	.bAlternateSetting = 0,
+-	/* .bNumEndpoints = DYNAMIC */
++	.bNumEndpoints = 0,
+ 	.bInterfaceClass = USB_CLASS_AUDIO,
+ 	.bInterfaceSubClass = USB_SUBCLASS_AUDIOCONTROL,
+ 	.bInterfaceProtocol = UAC_VERSION_2,
+ };
+ 
+-/* Clock source for IN traffic */
+-static struct uac_clock_source_descriptor in_clk_src_desc = {
+-	.bLength = sizeof in_clk_src_desc,
+-	.bDescriptorType = USB_DT_CS_INTERFACE,
+-
+-	.bDescriptorSubtype = UAC2_CLOCK_SOURCE,
+-	/* .bClockID = DYNAMIC */
+-	.bmAttributes = UAC_CLOCK_SOURCE_TYPE_INT_FIXED,
+-	.bmControls = (CONTROL_RDONLY << CLK_FREQ_CTRL),
+-	.bAssocTerminal = 0,
+-};
+-
+ /* Clock source for OUT traffic */
+ static struct uac_clock_source_descriptor out_clk_src_desc = {
+ 	.bLength = sizeof out_clk_src_desc,
+ 	.bDescriptorType = USB_DT_CS_INTERFACE,
+ 
+ 	.bDescriptorSubtype = UAC2_CLOCK_SOURCE,
+-	/* .bClockID = DYNAMIC */
+-	.bmAttributes = UAC_CLOCK_SOURCE_TYPE_INT_FIXED,
+-	.bmControls = (CONTROL_RDONLY << CLK_FREQ_CTRL),
++	.bClockID = USB_OUT_CLK_ID,
++	.bmAttributes = UAC_CLOCK_SOURCE_TYPE_INT_PROG,
++	.bmControls = (CONTROL_RDWR << CLK_FREQ_CTRL) | (CONTROL_RDONLY << CLK_VLD_CTRL),
+ 	.bAssocTerminal = 0,
+ };
+ 
+@@ -187,59 +137,28 @@ static struct uac2_input_terminal_descriptor usb_out_it_desc = {
+ 	.bDescriptorType = USB_DT_CS_INTERFACE,
+ 
+ 	.bDescriptorSubtype = UAC_INPUT_TERMINAL,
+-	/* .bTerminalID = DYNAMIC */
++	.bTerminalID = USB_OUT_IT_ID,
+ 	.wTerminalType = cpu_to_le16(UAC_TERMINAL_STREAMING),
+ 	.bAssocTerminal = 0,
+-	/* .bCSourceID = DYNAMIC */
+-	.iChannelNames = 0,
+-	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
+-};
+-
+-/* Input Terminal for I/O-In */
+-static struct uac2_input_terminal_descriptor io_in_it_desc = {
+-	.bLength = sizeof io_in_it_desc,
+-	.bDescriptorType = USB_DT_CS_INTERFACE,
+-
+-	.bDescriptorSubtype = UAC_INPUT_TERMINAL,
+-	/* .bTerminalID = DYNAMIC */
+-	.wTerminalType = cpu_to_le16(UAC_INPUT_TERMINAL_MICROPHONE),
+-	.bAssocTerminal = 0,
+-	/* .bCSourceID = DYNAMIC */
++	.bCSourceID = USB_OUT_CLK_ID,
+ 	.iChannelNames = 0,
+-	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
+-};
+-
+-/* Ouput Terminal for USB_IN */
+-static struct uac2_output_terminal_descriptor usb_in_ot_desc = {
+-	.bLength = sizeof usb_in_ot_desc,
+-	.bDescriptorType = USB_DT_CS_INTERFACE,
+-
+-	.bDescriptorSubtype = UAC_OUTPUT_TERMINAL,
+-	/* .bTerminalID = DYNAMIC */
+-	.wTerminalType = cpu_to_le16(UAC_TERMINAL_STREAMING),
+-	.bAssocTerminal = 0,
+-	/* .bSourceID = DYNAMIC */
+-	/* .bCSourceID = DYNAMIC */
+-	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
++	.bmControls = 0,
+ };
+ 
+-/* Ouput Terminal for I/O-Out */
++/* Output Terminal for I/O-Out */
+ static struct uac2_output_terminal_descriptor io_out_ot_desc = {
+ 	.bLength = sizeof io_out_ot_desc,
+ 	.bDescriptorType = USB_DT_CS_INTERFACE,
+ 
+ 	.bDescriptorSubtype = UAC_OUTPUT_TERMINAL,
+-	/* .bTerminalID = DYNAMIC */
+-	.wTerminalType = cpu_to_le16(UAC_OUTPUT_TERMINAL_SPEAKER),
++	.bTerminalID = IO_OUT_OT_ID,
++	.wTerminalType = cpu_to_le16(UAC_OUTPUT_TERMINAL_HEADPHONES),
+ 	.bAssocTerminal = 0,
+-	/* .bSourceID = DYNAMIC */
+-	/* .bCSourceID = DYNAMIC */
+-	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
++	.bSourceID = USB_OUT_IT_ID,
++	.bCSourceID = USB_OUT_CLK_ID,
++	.bmControls = 0,
+ };
+ 
+-static struct uac2_feature_unit_descriptor *in_feature_unit_desc;
+-static struct uac2_feature_unit_descriptor *out_feature_unit_desc;
+-
+ static struct uac2_ac_header_descriptor ac_hdr_desc = {
+ 	.bLength = sizeof ac_hdr_desc,
+ 	.bDescriptorType = USB_DT_CS_INTERFACE,
+@@ -247,46 +166,11 @@ static struct uac2_ac_header_descriptor ac_hdr_desc = {
+ 	.bDescriptorSubtype = UAC_MS_HEADER,
+ 	.bcdADC = cpu_to_le16(0x200),
+ 	.bCategory = UAC2_FUNCTION_IO_BOX,
+-	/* .wTotalLength = DYNAMIC */
++	.wTotalLength = cpu_to_le16(sizeof ac_hdr_desc + sizeof out_clk_src_desc
++			+ sizeof usb_out_it_desc + sizeof io_out_ot_desc),
+ 	.bmControls = 0,
+ };
+ 
+-/* AC IN Interrupt Endpoint */
+-static struct usb_endpoint_descriptor fs_ep_int_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bEndpointAddress = USB_DIR_IN,
+-	.bmAttributes = USB_ENDPOINT_XFER_INT,
+-	.wMaxPacketSize = cpu_to_le16(6),
+-	.bInterval = 1,
+-};
+-
+-static struct usb_endpoint_descriptor hs_ep_int_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bmAttributes = USB_ENDPOINT_XFER_INT,
+-	.wMaxPacketSize = cpu_to_le16(6),
+-	.bInterval = 4,
+-};
+-
+-static struct usb_endpoint_descriptor ss_ep_int_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bEndpointAddress = USB_DIR_IN,
+-	.bmAttributes = USB_ENDPOINT_XFER_INT,
+-	.wMaxPacketSize = cpu_to_le16(6),
+-	.bInterval = 4,
+-};
+-
+-static struct usb_ss_ep_comp_descriptor ss_ep_int_desc_comp = {
+-	.bLength = sizeof(ss_ep_int_desc_comp),
+-	.bDescriptorType = USB_DT_SS_ENDPOINT_COMP,
+-	.wBytesPerInterval = cpu_to_le16(6),
+-};
+-
+ /* Audio Streaming OUT Interface - Alt0 */
+ static struct usb_interface_descriptor std_as_out_if0_desc = {
+ 	.bLength = sizeof std_as_out_if0_desc,
+@@ -299,7 +183,7 @@ static struct usb_interface_descriptor std_as_out_if0_desc = {
+ 	.bInterfaceProtocol = UAC_VERSION_2,
+ };
+ 
+-/* Audio Streaming OUT Interface - Alt1 */
++/* Audio Streaming OUT Interface - Alt1: PCM (and DoP) */
+ static struct usb_interface_descriptor std_as_out_if1_desc = {
+ 	.bLength = sizeof std_as_out_if1_desc,
+ 	.bDescriptorType = USB_DT_INTERFACE,
+@@ -311,19 +195,44 @@ static struct usb_interface_descriptor std_as_out_if1_desc = {
+ 	.bInterfaceProtocol = UAC_VERSION_2,
+ };
+ 
+-/* Audio Stream OUT Intface Desc */
++/* Audio Streaming OUT Interface - Alt2: native DSD */
++static struct usb_interface_descriptor std_as_out_if2_desc = {
++	.bLength = sizeof std_as_out_if2_desc,
++	.bDescriptorType = USB_DT_INTERFACE,
++
++	.bAlternateSetting = 2,
++	.bNumEndpoints = 1,
++	.bInterfaceClass = USB_CLASS_AUDIO,
++	.bInterfaceSubClass = USB_SUBCLASS_AUDIOSTREAMING,
++	.bInterfaceProtocol = UAC_VERSION_2,
++};
++
++/* Audio Stream OUT Interface Desc */
+ static struct uac2_as_header_descriptor as_out_hdr_desc = {
+ 	.bLength = sizeof as_out_hdr_desc,
+ 	.bDescriptorType = USB_DT_CS_INTERFACE,
+ 
+ 	.bDescriptorSubtype = UAC_AS_GENERAL,
+-	/* .bTerminalLink = DYNAMIC */
++	.bTerminalLink = USB_OUT_IT_ID,
+ 	.bmControls = 0,
+ 	.bFormatType = UAC_FORMAT_TYPE_I,
+ 	.bmFormats = cpu_to_le32(UAC_FORMAT_TYPE_I_PCM),
+ 	.iChannelNames = 0,
+ };
+ 
++/* Alt2: Type I raw data (native DSD); stock sets iChannelNames to 11 */
++static struct uac2_as_header_descriptor as_out_hdr_desc_special = {
++	.bLength = sizeof as_out_hdr_desc_special,
++	.bDescriptorType = USB_DT_CS_INTERFACE,
++
++	.bDescriptorSubtype = UAC_AS_GENERAL,
++	.bTerminalLink = USB_OUT_IT_ID,
++	.bmControls = 0,
++	.bFormatType = UAC_FORMAT_TYPE_I,
++	.bmFormats = cpu_to_le32(UAC2_FORMAT_TYPE_I_RAW_DATA),
++	.iChannelNames = 11,
++};
++
+ /* Audio USB_OUT Format */
+ static struct uac2_format_type_i_descriptor as_out_fmt1_desc = {
+ 	.bLength = sizeof as_out_fmt1_desc,
+@@ -338,8 +247,8 @@ static struct usb_endpoint_descriptor fs_epout_desc = {
+ 	.bDescriptorType = USB_DT_ENDPOINT,
+ 
+ 	.bEndpointAddress = USB_DIR_OUT,
+-	/* .bmAttributes = DYNAMIC */
+-	/* .wMaxPacketSize = DYNAMIC */
++	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ADAPTIVE,
++	.wMaxPacketSize = cpu_to_le16(1023),
+ 	.bInterval = 1,
+ };
+ 
+@@ -347,27 +256,16 @@ static struct usb_endpoint_descriptor hs_epout_desc = {
+ 	.bLength = USB_DT_ENDPOINT_SIZE,
+ 	.bDescriptorType = USB_DT_ENDPOINT,
+ 
+-	/* .bmAttributes = DYNAMIC */
+-	/* .wMaxPacketSize = DYNAMIC */
+-	.bInterval = 4,
++	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ADAPTIVE,
++	.wMaxPacketSize = cpu_to_le16(1024),
++	.bInterval = 2,
+ };
+ 
+-static struct usb_endpoint_descriptor ss_epout_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bEndpointAddress = USB_DIR_OUT,
+-	/* .bmAttributes = DYNAMIC */
+-	/* .wMaxPacketSize = DYNAMIC */
+-	.bInterval = 4,
+-};
++static struct usb_ss_ep_comp_descriptor ss_epout_comp_desc = {
++	.bLength = sizeof(ss_epout_comp_desc),
++	.bDescriptorType = USB_DT_SS_ENDPOINT_COMP,
+ 
+-static struct usb_ss_ep_comp_descriptor ss_epout_desc_comp = {
+-	.bLength		= sizeof(ss_epout_desc_comp),
+-	.bDescriptorType	= USB_DT_SS_ENDPOINT_COMP,
+-	.bMaxBurst		= 0,
+-	.bmAttributes		= 0,
+-	/* wBytesPerInterval = DYNAMIC */
++	.wBytesPerInterval = cpu_to_le16(1024),
+ };
+ 
+ /* CS AS ISO OUT Endpoint */
+@@ -378,142 +276,8 @@ static struct uac2_iso_endpoint_descriptor as_iso_out_desc = {
+ 	.bDescriptorSubtype = UAC_EP_GENERAL,
+ 	.bmAttributes = 0,
+ 	.bmControls = 0,
+-	.bLockDelayUnits = 0,
+-	.wLockDelay = 0,
+-};
+-
+-/* STD AS ISO IN Feedback Endpoint */
+-static struct usb_endpoint_descriptor fs_epin_fback_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bEndpointAddress = USB_DIR_IN,
+-	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_USAGE_FEEDBACK,
+-	.wMaxPacketSize = cpu_to_le16(3),
+-	.bInterval = 1,
+-};
+-
+-static struct usb_endpoint_descriptor hs_epin_fback_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_USAGE_FEEDBACK,
+-	.wMaxPacketSize = cpu_to_le16(4),
+-	.bInterval = 4,
+-};
+-
+-static struct usb_endpoint_descriptor ss_epin_fback_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bEndpointAddress = USB_DIR_IN,
+-	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_USAGE_FEEDBACK,
+-	.wMaxPacketSize = cpu_to_le16(4),
+-	.bInterval = 4,
+-};
+-
+-static struct usb_ss_ep_comp_descriptor ss_epin_fback_desc_comp = {
+-	.bLength		= sizeof(ss_epin_fback_desc_comp),
+-	.bDescriptorType	= USB_DT_SS_ENDPOINT_COMP,
+-	.bMaxBurst		= 0,
+-	.bmAttributes		= 0,
+-	.wBytesPerInterval	= cpu_to_le16(4),
+-};
+-
+-
+-/* Audio Streaming IN Interface - Alt0 */
+-static struct usb_interface_descriptor std_as_in_if0_desc = {
+-	.bLength = sizeof std_as_in_if0_desc,
+-	.bDescriptorType = USB_DT_INTERFACE,
+-
+-	.bAlternateSetting = 0,
+-	.bNumEndpoints = 0,
+-	.bInterfaceClass = USB_CLASS_AUDIO,
+-	.bInterfaceSubClass = USB_SUBCLASS_AUDIOSTREAMING,
+-	.bInterfaceProtocol = UAC_VERSION_2,
+-};
+-
+-/* Audio Streaming IN Interface - Alt1 */
+-static struct usb_interface_descriptor std_as_in_if1_desc = {
+-	.bLength = sizeof std_as_in_if1_desc,
+-	.bDescriptorType = USB_DT_INTERFACE,
+-
+-	.bAlternateSetting = 1,
+-	.bNumEndpoints = 1,
+-	.bInterfaceClass = USB_CLASS_AUDIO,
+-	.bInterfaceSubClass = USB_SUBCLASS_AUDIOSTREAMING,
+-	.bInterfaceProtocol = UAC_VERSION_2,
+-};
+-
+-/* Audio Stream IN Intface Desc */
+-static struct uac2_as_header_descriptor as_in_hdr_desc = {
+-	.bLength = sizeof as_in_hdr_desc,
+-	.bDescriptorType = USB_DT_CS_INTERFACE,
+-
+-	.bDescriptorSubtype = UAC_AS_GENERAL,
+-	/* .bTerminalLink = DYNAMIC */
+-	.bmControls = 0,
+-	.bFormatType = UAC_FORMAT_TYPE_I,
+-	.bmFormats = cpu_to_le32(UAC_FORMAT_TYPE_I_PCM),
+-	.iChannelNames = 0,
+-};
+-
+-/* Audio USB_IN Format */
+-static struct uac2_format_type_i_descriptor as_in_fmt1_desc = {
+-	.bLength = sizeof as_in_fmt1_desc,
+-	.bDescriptorType = USB_DT_CS_INTERFACE,
+-	.bDescriptorSubtype = UAC_FORMAT_TYPE,
+-	.bFormatType = UAC_FORMAT_TYPE_I,
+-};
+-
+-/* STD AS ISO IN Endpoint */
+-static struct usb_endpoint_descriptor fs_epin_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bEndpointAddress = USB_DIR_IN,
+-	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC,
+-	/* .wMaxPacketSize = DYNAMIC */
+-	.bInterval = 1,
+-};
+-
+-static struct usb_endpoint_descriptor hs_epin_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC,
+-	/* .wMaxPacketSize = DYNAMIC */
+-	.bInterval = 4,
+-};
+-
+-static struct usb_endpoint_descriptor ss_epin_desc = {
+-	.bLength = USB_DT_ENDPOINT_SIZE,
+-	.bDescriptorType = USB_DT_ENDPOINT,
+-
+-	.bEndpointAddress = USB_DIR_IN,
+-	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC,
+-	/* .wMaxPacketSize = DYNAMIC */
+-	.bInterval = 4,
+-};
+-
+-static struct usb_ss_ep_comp_descriptor ss_epin_desc_comp = {
+-	.bLength		= sizeof(ss_epin_desc_comp),
+-	.bDescriptorType	= USB_DT_SS_ENDPOINT_COMP,
+-	.bMaxBurst		= 0,
+-	.bmAttributes		= 0,
+-	/* wBytesPerInterval = DYNAMIC */
+-};
+-
+-/* CS AS ISO IN Endpoint */
+-static struct uac2_iso_endpoint_descriptor as_iso_in_desc = {
+-	.bLength = sizeof as_iso_in_desc,
+-	.bDescriptorType = USB_DT_CS_ENDPOINT,
+-
+-	.bDescriptorSubtype = UAC_EP_GENERAL,
+-	.bmAttributes = 0,
+-	.bmControls = 0,
+-	.bLockDelayUnits = 0,
+-	.wLockDelay = 0,
++	.bLockDelayUnits = 2,
++	.wLockDelay = cpu_to_le16(8),
+ };
+ 
+ static struct usb_descriptor_header *fs_audio_desc[] = {
+@@ -521,17 +285,10 @@ static struct usb_descriptor_header *fs_audio_desc[] = {
+ 	(struct usb_descriptor_header *)&std_ac_if_desc,
+ 
+ 	(struct usb_descriptor_header *)&ac_hdr_desc,
+-	(struct usb_descriptor_header *)&in_clk_src_desc,
+ 	(struct usb_descriptor_header *)&out_clk_src_desc,
+ 	(struct usb_descriptor_header *)&usb_out_it_desc,
+-	(struct usb_descriptor_header *)&out_feature_unit_desc,
+-	(struct usb_descriptor_header *)&io_in_it_desc,
+-	(struct usb_descriptor_header *)&usb_in_ot_desc,
+-	(struct usb_descriptor_header *)&in_feature_unit_desc,
+ 	(struct usb_descriptor_header *)&io_out_ot_desc,
+ 
+-	(struct usb_descriptor_header *)&fs_ep_int_desc,
+-
+ 	(struct usb_descriptor_header *)&std_as_out_if0_desc,
+ 	(struct usb_descriptor_header *)&std_as_out_if1_desc,
+ 
+@@ -539,15 +296,12 @@ static struct usb_descriptor_header *fs_audio_desc[] = {
+ 	(struct usb_descriptor_header *)&as_out_fmt1_desc,
+ 	(struct usb_descriptor_header *)&fs_epout_desc,
+ 	(struct usb_descriptor_header *)&as_iso_out_desc,
+-	(struct usb_descriptor_header *)&fs_epin_fback_desc,
+ 
+-	(struct usb_descriptor_header *)&std_as_in_if0_desc,
+-	(struct usb_descriptor_header *)&std_as_in_if1_desc,
+-
+-	(struct usb_descriptor_header *)&as_in_hdr_desc,
+-	(struct usb_descriptor_header *)&as_in_fmt1_desc,
+-	(struct usb_descriptor_header *)&fs_epin_desc,
+-	(struct usb_descriptor_header *)&as_iso_in_desc,
++	(struct usb_descriptor_header *)&std_as_out_if2_desc,
++	(struct usb_descriptor_header *)&as_out_hdr_desc_special,
++	(struct usb_descriptor_header *)&as_out_fmt1_desc,
++	(struct usb_descriptor_header *)&fs_epout_desc,
++	(struct usb_descriptor_header *)&as_iso_out_desc,
+ 	NULL,
+ };
+ 
+@@ -556,17 +310,10 @@ static struct usb_descriptor_header *hs_audio_desc[] = {
+ 	(struct usb_descriptor_header *)&std_ac_if_desc,
+ 
+ 	(struct usb_descriptor_header *)&ac_hdr_desc,
+-	(struct usb_descriptor_header *)&in_clk_src_desc,
+ 	(struct usb_descriptor_header *)&out_clk_src_desc,
+ 	(struct usb_descriptor_header *)&usb_out_it_desc,
+-	(struct usb_descriptor_header *)&out_feature_unit_desc,
+-	(struct usb_descriptor_header *)&io_in_it_desc,
+-	(struct usb_descriptor_header *)&usb_in_ot_desc,
+-	(struct usb_descriptor_header *)&in_feature_unit_desc,
+ 	(struct usb_descriptor_header *)&io_out_ot_desc,
+ 
+-	(struct usb_descriptor_header *)&hs_ep_int_desc,
+-
+ 	(struct usb_descriptor_header *)&std_as_out_if0_desc,
+ 	(struct usb_descriptor_header *)&std_as_out_if1_desc,
+ 
+@@ -574,15 +321,12 @@ static struct usb_descriptor_header *hs_audio_desc[] = {
+ 	(struct usb_descriptor_header *)&as_out_fmt1_desc,
+ 	(struct usb_descriptor_header *)&hs_epout_desc,
+ 	(struct usb_descriptor_header *)&as_iso_out_desc,
+-	(struct usb_descriptor_header *)&hs_epin_fback_desc,
+-
+-	(struct usb_descriptor_header *)&std_as_in_if0_desc,
+-	(struct usb_descriptor_header *)&std_as_in_if1_desc,
+ 
+-	(struct usb_descriptor_header *)&as_in_hdr_desc,
+-	(struct usb_descriptor_header *)&as_in_fmt1_desc,
+-	(struct usb_descriptor_header *)&hs_epin_desc,
+-	(struct usb_descriptor_header *)&as_iso_in_desc,
++	(struct usb_descriptor_header *)&std_as_out_if2_desc,
++	(struct usb_descriptor_header *)&as_out_hdr_desc_special,
++	(struct usb_descriptor_header *)&as_out_fmt1_desc,
++	(struct usb_descriptor_header *)&hs_epout_desc,
++	(struct usb_descriptor_header *)&as_iso_out_desc,
+ 	NULL,
+ };
+ 
+@@ -591,368 +335,109 @@ static struct usb_descriptor_header *ss_audio_desc[] = {
+ 	(struct usb_descriptor_header *)&std_ac_if_desc,
+ 
+ 	(struct usb_descriptor_header *)&ac_hdr_desc,
+-	(struct usb_descriptor_header *)&in_clk_src_desc,
+ 	(struct usb_descriptor_header *)&out_clk_src_desc,
+ 	(struct usb_descriptor_header *)&usb_out_it_desc,
+-  (struct usb_descriptor_header *)&out_feature_unit_desc,
+-	(struct usb_descriptor_header *)&io_in_it_desc,
+-	(struct usb_descriptor_header *)&usb_in_ot_desc,
+-	(struct usb_descriptor_header *)&in_feature_unit_desc,
+ 	(struct usb_descriptor_header *)&io_out_ot_desc,
+ 
+-	(struct usb_descriptor_header *)&ss_ep_int_desc,
+-	(struct usb_descriptor_header *)&ss_ep_int_desc_comp,
+-
+ 	(struct usb_descriptor_header *)&std_as_out_if0_desc,
+ 	(struct usb_descriptor_header *)&std_as_out_if1_desc,
+ 
+ 	(struct usb_descriptor_header *)&as_out_hdr_desc,
+ 	(struct usb_descriptor_header *)&as_out_fmt1_desc,
+-	(struct usb_descriptor_header *)&ss_epout_desc,
+-	(struct usb_descriptor_header *)&ss_epout_desc_comp,
++	(struct usb_descriptor_header *)&hs_epout_desc,
++	(struct usb_descriptor_header *)&ss_epout_comp_desc,
+ 	(struct usb_descriptor_header *)&as_iso_out_desc,
+-	(struct usb_descriptor_header *)&ss_epin_fback_desc,
+-	(struct usb_descriptor_header *)&ss_epin_fback_desc_comp,
+-
+-	(struct usb_descriptor_header *)&std_as_in_if0_desc,
+-	(struct usb_descriptor_header *)&std_as_in_if1_desc,
+ 
+-	(struct usb_descriptor_header *)&as_in_hdr_desc,
+-	(struct usb_descriptor_header *)&as_in_fmt1_desc,
+-	(struct usb_descriptor_header *)&ss_epin_desc,
+-	(struct usb_descriptor_header *)&ss_epin_desc_comp,
+-	(struct usb_descriptor_header *)&as_iso_in_desc,
++	(struct usb_descriptor_header *)&std_as_out_if2_desc,
++	(struct usb_descriptor_header *)&as_out_hdr_desc_special,
++	(struct usb_descriptor_header *)&as_out_fmt1_desc,
++	(struct usb_descriptor_header *)&hs_epout_desc,
++	(struct usb_descriptor_header *)&ss_epout_comp_desc,
++	(struct usb_descriptor_header *)&as_iso_out_desc,
+ 	NULL,
+ };
+ 
+-struct cntrl_cur_lay2 {
+-	__le16	wCUR;
+-};
+-
+-struct cntrl_range_lay2 {
+-	__le16	wNumSubRanges;
+-	__le16	wMIN;
+-	__le16	wMAX;
+-	__le16	wRES;
+-} __packed;
+-
+ struct cntrl_cur_lay3 {
+ 	__le32	dCUR;
+ };
+ 
+ struct cntrl_range_lay3 {
+-	__le16	wNumSubRanges;
+ 	__le32	dMIN;
+ 	__le32	dMAX;
+ 	__le32	dRES;
+ } __packed;
+ 
+-static int set_ep_max_packet_size(const struct f_uac2_opts *uac2_opts,
+-	struct usb_endpoint_descriptor *ep_desc,
+-	enum usb_device_speed speed, bool is_playback)
+-{
+-	int chmask, srate, ssize;
+-	u16 max_size_bw, max_size_ep;
+-	unsigned int factor;
+-
+-	switch (speed) {
+-	case USB_SPEED_FULL:
+-		max_size_ep = 1023;
+-		factor = 1000;
+-		break;
+-
+-	case USB_SPEED_HIGH:
+-	case USB_SPEED_SUPER:
+-		max_size_ep = 1024;
+-		factor = 8000;
+-		break;
+-
+-	default:
+-		return -EINVAL;
+-	}
+-
+-	if (is_playback) {
+-		chmask = uac2_opts->p_chmask;
+-		srate = uac2_opts->p_srate;
+-		ssize = uac2_opts->p_ssize;
+-	} else {
+-		chmask = uac2_opts->c_chmask;
+-		srate = uac2_opts->c_srate;
+-		ssize = uac2_opts->c_ssize;
+-	}
+-
+-	if (!is_playback && (uac2_opts->c_sync == USB_ENDPOINT_SYNC_ASYNC)) {
+-	  // Win10 requires max packet size + 1 frame
+-		srate = srate * (1000 + uac2_opts->fb_max) / 1000;
+-		// updated srate is always bigger, therefore DIV_ROUND_UP always yields +1
+-		max_size_bw = num_channels(chmask) * ssize *
+-			(DIV_ROUND_UP(srate, factor / (1 << (ep_desc->bInterval - 1))));
+-	} else {
+-		// adding 1 frame provision for Win10
+-		max_size_bw = num_channels(chmask) * ssize *
+-			(DIV_ROUND_UP(srate, factor / (1 << (ep_desc->bInterval - 1))) + 1);
+-	}
+-	ep_desc->wMaxPacketSize = cpu_to_le16(min_t(u16, max_size_bw,
+-						    max_size_ep));
+-
+-	return 0;
+-}
+-
+-static struct uac2_feature_unit_descriptor *build_fu_desc(int chmask)
+-{
+-	struct uac2_feature_unit_descriptor *fu_desc;
+-	int channels = num_channels(chmask);
+-	int fu_desc_size = UAC2_DT_FEATURE_UNIT_SIZE(channels);
+-
+-	fu_desc = kzalloc(fu_desc_size, GFP_KERNEL);
+-	if (!fu_desc)
+-		return NULL;
++#define UAC2_NUM_SRATES 9
+ 
+-	fu_desc->bLength = fu_desc_size;
+-	fu_desc->bDescriptorType = USB_DT_CS_INTERFACE;
++struct cntrl_ranges_lay3 {
++	__le16	wNumSubRanges;
++	struct cntrl_range_lay3 r[UAC2_NUM_SRATES];
++} __packed;
+ 
+-	fu_desc->bDescriptorSubtype = UAC_FEATURE_UNIT;
++static const u32 uac2_srates[UAC2_NUM_SRATES] = {
++	32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000,
++};
+ 
+-	/* bUnitID, bSourceID and bmaControls will be defined later */
++/* ---------- uevents for the vendor USB DAC service ---------- */
+ 
+-	return fu_desc;
+-}
++static const struct file_operations uac2_fops = {
++};
+ 
+-/* Use macro to overcome line length limitation */
+-#define USBDHDR(p) (struct usb_descriptor_header *)(p)
++static struct miscdevice uac2_device = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "usb_dac",
++	.fops = &uac2_fops,
++};
+ 
+-static void setup_headers(struct f_uac2_opts *opts,
+-			  struct usb_descriptor_header **headers,
+-			  enum usb_device_speed speed)
++static void send_uac2_sample_change_uevent(struct f_uac2_opts *opts)
+ {
+-	struct usb_ss_ep_comp_descriptor *epout_desc_comp = NULL;
+-	struct usb_ss_ep_comp_descriptor *epin_desc_comp = NULL;
+-	struct usb_ss_ep_comp_descriptor *epin_fback_desc_comp = NULL;
+-	struct usb_ss_ep_comp_descriptor *ep_int_desc_comp = NULL;
+-	struct usb_endpoint_descriptor *epout_desc;
+-	struct usb_endpoint_descriptor *epin_desc;
+-	struct usb_endpoint_descriptor *epin_fback_desc;
+-	struct usb_endpoint_descriptor *ep_int_desc;
+-	int i;
+-
+-	switch (speed) {
+-	case USB_SPEED_FULL:
+-		epout_desc = &fs_epout_desc;
+-		epin_desc = &fs_epin_desc;
+-		epin_fback_desc = &fs_epin_fback_desc;
+-		ep_int_desc = &fs_ep_int_desc;
+-		break;
+-	case USB_SPEED_HIGH:
+-		epout_desc = &hs_epout_desc;
+-		epin_desc = &hs_epin_desc;
+-		epin_fback_desc = &hs_epin_fback_desc;
+-		ep_int_desc = &hs_ep_int_desc;
+-		break;
+-	default:
+-		epout_desc = &ss_epout_desc;
+-		epin_desc = &ss_epin_desc;
+-		epout_desc_comp = &ss_epout_desc_comp;
+-		epin_desc_comp = &ss_epin_desc_comp;
+-		epin_fback_desc = &ss_epin_fback_desc;
+-		epin_fback_desc_comp = &ss_epin_fback_desc_comp;
+-		ep_int_desc = &ss_ep_int_desc;
+-		ep_int_desc_comp = &ss_ep_int_desc_comp;
+-	}
+-
+-	i = 0;
+-	headers[i++] = USBDHDR(&iad_desc);
+-	headers[i++] = USBDHDR(&std_ac_if_desc);
+-	headers[i++] = USBDHDR(&ac_hdr_desc);
+-	if (EPIN_EN(opts))
+-		headers[i++] = USBDHDR(&in_clk_src_desc);
+-	if (EPOUT_EN(opts)) {
+-		headers[i++] = USBDHDR(&out_clk_src_desc);
+-		headers[i++] = USBDHDR(&usb_out_it_desc);
+-
+-		if (FUOUT_EN(opts))
+-			headers[i++] = USBDHDR(out_feature_unit_desc);
+-	}
+-
+-	if (EPIN_EN(opts)) {
+-		headers[i++] = USBDHDR(&io_in_it_desc);
+-
+-		if (FUIN_EN(opts))
+-			headers[i++] = USBDHDR(in_feature_unit_desc);
+-
+-		headers[i++] = USBDHDR(&usb_in_ot_desc);
+-	}
+-
+-	if (EPOUT_EN(opts))
+-		headers[i++] = USBDHDR(&io_out_ot_desc);
+-
+-	if (FUOUT_EN(opts) || FUIN_EN(opts)) {
+-		headers[i++] = USBDHDR(ep_int_desc);
+-		if (ep_int_desc_comp)
+-			headers[i++] = USBDHDR(ep_int_desc_comp);
++	char *envp[5] = { NULL };
++	char *srate = NULL, *format = NULL;
++
++	pr_debug("%s: uac2_status %d, uac sample rate %d format %d\n",
++		 __func__, opts->uac2_status, opts->c_srate, opts->format);
++
++	if (opts->uac2_status) {
++		envp[0] = "UAC_STATE=START";
++		srate = kasprintf(GFP_KERNEL, "UAC_SRATE=%d", opts->c_srate);
++		envp[1] = srate;
++		format = kasprintf(GFP_KERNEL, "UAC_FORMAT=%s",
++				   opts->format ? "DSD" : "PCM");
++		envp[2] = format;
++	} else {
++		envp[0] = "UAC_STATE=STOP";
++		envp[1] = "UAC_SRATE=0";
++		envp[2] = "UAC_FORMAT=UNKNOW";
+ 	}
+-
+-	if (EPOUT_EN(opts)) {
+-		headers[i++] = USBDHDR(&std_as_out_if0_desc);
+-		headers[i++] = USBDHDR(&std_as_out_if1_desc);
+-		headers[i++] = USBDHDR(&as_out_hdr_desc);
+-		headers[i++] = USBDHDR(&as_out_fmt1_desc);
+-		headers[i++] = USBDHDR(epout_desc);
+-		if (epout_desc_comp)
+-			headers[i++] = USBDHDR(epout_desc_comp);
+-
+-		headers[i++] = USBDHDR(&as_iso_out_desc);
+-
+-		if (EPOUT_FBACK_IN_EN(opts)) {
+-			headers[i++] = USBDHDR(epin_fback_desc);
+-			if (epin_fback_desc_comp)
+-				headers[i++] = USBDHDR(epin_fback_desc_comp);
+-		}
++	if (opts->setup_changed) {
++		opts->setup_changed = false;
++		envp[3] = kasprintf(GFP_KERNEL, "UAC_SETUP=%s",
++				    opts->setup ? "TRUE" : "FALSE");
+ 	}
+ 
+-	if (EPIN_EN(opts)) {
+-		headers[i++] = USBDHDR(&std_as_in_if0_desc);
+-		headers[i++] = USBDHDR(&std_as_in_if1_desc);
+-		headers[i++] = USBDHDR(&as_in_hdr_desc);
+-		headers[i++] = USBDHDR(&as_in_fmt1_desc);
+-		headers[i++] = USBDHDR(epin_desc);
+-		if (epin_desc_comp)
+-			headers[i++] = USBDHDR(epin_desc_comp);
++	if (uac2_device.this_device)
++		kobject_uevent_env(&uac2_device.this_device->kobj, KOBJ_CHANGE,
++				   envp);
+ 
+-		headers[i++] = USBDHDR(&as_iso_in_desc);
+-	}
+-	headers[i] = NULL;
++	kfree(envp[3]);
++	kfree(format);
++	kfree(srate);
+ }
+ 
+-static void setup_descriptor(struct f_uac2_opts *opts)
++static void uac2_sendevent_work(struct work_struct *work)
+ {
+-	/* patch descriptors */
+-	int i = 1; /* ID's start with 1 */
+-
+-	if (EPOUT_EN(opts))
+-		usb_out_it_desc.bTerminalID = i++;
+-	if (EPIN_EN(opts))
+-		io_in_it_desc.bTerminalID = i++;
+-	if (EPOUT_EN(opts))
+-		io_out_ot_desc.bTerminalID = i++;
+-	if (EPIN_EN(opts))
+-		usb_in_ot_desc.bTerminalID = i++;
+-	if (FUOUT_EN(opts))
+-		out_feature_unit_desc->bUnitID = i++;
+-	if (FUIN_EN(opts))
+-		in_feature_unit_desc->bUnitID = i++;
+-	if (EPOUT_EN(opts))
+-		out_clk_src_desc.bClockID = i++;
+-	if (EPIN_EN(opts))
+-		in_clk_src_desc.bClockID = i++;
+-
+-	usb_out_it_desc.bCSourceID = out_clk_src_desc.bClockID;
+-
+-	if (FUIN_EN(opts)) {
+-		usb_in_ot_desc.bSourceID = in_feature_unit_desc->bUnitID;
+-		in_feature_unit_desc->bSourceID = io_in_it_desc.bTerminalID;
+-	} else {
+-		usb_in_ot_desc.bSourceID = io_in_it_desc.bTerminalID;
+-	}
+-
+-	usb_in_ot_desc.bCSourceID = in_clk_src_desc.bClockID;
+-	io_in_it_desc.bCSourceID = in_clk_src_desc.bClockID;
+-	io_out_ot_desc.bCSourceID = out_clk_src_desc.bClockID;
+-
+-	if (FUOUT_EN(opts)) {
+-		io_out_ot_desc.bSourceID = out_feature_unit_desc->bUnitID;
+-		out_feature_unit_desc->bSourceID = usb_out_it_desc.bTerminalID;
+-	} else {
+-		io_out_ot_desc.bSourceID = usb_out_it_desc.bTerminalID;
+-	}
+-
+-	as_out_hdr_desc.bTerminalLink = usb_out_it_desc.bTerminalID;
+-	as_in_hdr_desc.bTerminalLink = usb_in_ot_desc.bTerminalID;
+-
+-	iad_desc.bInterfaceCount = 1;
+-	ac_hdr_desc.wTotalLength = cpu_to_le16(sizeof(ac_hdr_desc));
+-
+-	if (EPIN_EN(opts)) {
+-		u16 len = le16_to_cpu(ac_hdr_desc.wTotalLength);
+-
+-		len += sizeof(in_clk_src_desc);
+-		len += sizeof(usb_in_ot_desc);
++	struct f_uac2_opts *opts = container_of(work, struct f_uac2_opts, work);
+ 
+-		if (FUIN_EN(opts))
+-			len += in_feature_unit_desc->bLength;
+-
+-		len += sizeof(io_in_it_desc);
+-		ac_hdr_desc.wTotalLength = cpu_to_le16(len);
+-		iad_desc.bInterfaceCount++;
+-	}
+-	if (EPOUT_EN(opts)) {
+-		u16 len = le16_to_cpu(ac_hdr_desc.wTotalLength);
+-
+-		len += sizeof(out_clk_src_desc);
+-		len += sizeof(usb_out_it_desc);
+-
+-		if (FUOUT_EN(opts))
+-			len += out_feature_unit_desc->bLength;
+-
+-		len += sizeof(io_out_ot_desc);
+-		ac_hdr_desc.wTotalLength = cpu_to_le16(len);
+-		iad_desc.bInterfaceCount++;
+-	}
+-
+-	setup_headers(opts, fs_audio_desc, USB_SPEED_FULL);
+-	setup_headers(opts, hs_audio_desc, USB_SPEED_HIGH);
+-	setup_headers(opts, ss_audio_desc, USB_SPEED_SUPER);
++	send_uac2_sample_change_uevent(opts);
+ }
+ 
+-static int afunc_validate_opts(struct g_audio *agdev, struct device *dev)
++/* Send UAC_STATE=STOP if streaming had been reported */
++static void uac2_report_stop(struct f_uac2_opts *opts)
+ {
+-	struct f_uac2_opts *opts = g_audio_to_uac2_opts(agdev);
+-
+-	if (!opts->p_chmask && !opts->c_chmask) {
+-		dev_err(dev, "Error: no playback and capture channels\n");
+-		return -EINVAL;
+-	} else if (opts->p_chmask & ~UAC2_CHANNEL_MASK) {
+-		dev_err(dev, "Error: unsupported playback channels mask\n");
+-		return -EINVAL;
+-	} else if (opts->c_chmask & ~UAC2_CHANNEL_MASK) {
+-		dev_err(dev, "Error: unsupported capture channels mask\n");
+-		return -EINVAL;
+-	} else if ((opts->p_ssize < 1) || (opts->p_ssize > 4)) {
+-		dev_err(dev, "Error: incorrect playback sample size\n");
+-		return -EINVAL;
+-	} else if ((opts->c_ssize < 1) || (opts->c_ssize > 4)) {
+-		dev_err(dev, "Error: incorrect capture sample size\n");
+-		return -EINVAL;
+-	} else if (!opts->p_srate) {
+-		dev_err(dev, "Error: incorrect playback sampling rate\n");
+-		return -EINVAL;
+-	} else if (!opts->c_srate) {
+-		dev_err(dev, "Error: incorrect capture sampling rate\n");
+-		return -EINVAL;
++	if (opts->uac2_status) {
++		opts->uac2_status = false;
++		queue_work(system_wq, &opts->work);
+ 	}
+-
+-	if (opts->p_volume_max <= opts->p_volume_min) {
+-		dev_err(dev, "Error: incorrect playback volume max/min\n");
+-			return -EINVAL;
+-	} else if (opts->c_volume_max <= opts->c_volume_min) {
+-		dev_err(dev, "Error: incorrect capture volume max/min\n");
+-			return -EINVAL;
+-	} else if (opts->p_volume_res <= 0) {
+-		dev_err(dev, "Error: negative/zero playback volume resolution\n");
+-			return -EINVAL;
+-	} else if (opts->c_volume_res <= 0) {
+-		dev_err(dev, "Error: negative/zero capture volume resolution\n");
+-			return -EINVAL;
+-	}
+-
+-	if ((opts->p_volume_max - opts->p_volume_min) % opts->p_volume_res) {
+-		dev_err(dev, "Error: incorrect playback volume resolution\n");
+-			return -EINVAL;
+-	} else if ((opts->c_volume_max - opts->c_volume_min) % opts->c_volume_res) {
+-		dev_err(dev, "Error: incorrect capture volume resolution\n");
+-			return -EINVAL;
+-	}
+-
+-	return 0;
+ }
+ 
+ static int
+@@ -967,371 +452,85 @@ afunc_bind(struct usb_configuration *cfg, struct usb_function *fn)
+ 	struct usb_string *us;
+ 	int ret;
+ 
+-	ret = afunc_validate_opts(agdev, dev);
+-	if (ret)
+-		return ret;
++	if (uac2_opts->product_name) {
++		strings_fn[STR_ASSOC].s = uac2_opts->product_name;
++		strings_fn[STR_IF_CTRL].s = uac2_opts->product_name;
++		strings_fn[STR_USB_IT].s = uac2_opts->product_name;
++		strings_fn[STR_IO_OT].s = uac2_opts->product_name;
++		strings_fn[STR_AS_OUT_ALT0].s = uac2_opts->product_name;
++		strings_fn[STR_AS_OUT_ALT1].s = uac2_opts->product_name;
++	}
+ 
+ 	us = usb_gstrings_attach(cdev, fn_strings, ARRAY_SIZE(strings_fn));
+ 	if (IS_ERR(us))
+ 		return PTR_ERR(us);
+-
+-	if (FUOUT_EN(uac2_opts)) {
+-		out_feature_unit_desc = build_fu_desc(uac2_opts->c_chmask);
+-		if (!out_feature_unit_desc)
+-			return -ENOMEM;
+-	}
+-	if (FUIN_EN(uac2_opts)) {
+-		in_feature_unit_desc = build_fu_desc(uac2_opts->p_chmask);
+-		if (!in_feature_unit_desc) {
+-			ret = -ENOMEM;
+-			goto err_free_fu;
+-		}
+-	}
+-
+ 	iad_desc.iFunction = us[STR_ASSOC].id;
+ 	std_ac_if_desc.iInterface = us[STR_IF_CTRL].id;
+-	in_clk_src_desc.iClockSource = us[STR_CLKSRC_IN].id;
+ 	out_clk_src_desc.iClockSource = us[STR_CLKSRC_OUT].id;
+ 	usb_out_it_desc.iTerminal = us[STR_USB_IT].id;
+-	io_in_it_desc.iTerminal = us[STR_IO_IT].id;
+-	usb_in_ot_desc.iTerminal = us[STR_USB_OT].id;
+ 	io_out_ot_desc.iTerminal = us[STR_IO_OT].id;
+ 	std_as_out_if0_desc.iInterface = us[STR_AS_OUT_ALT0].id;
+ 	std_as_out_if1_desc.iInterface = us[STR_AS_OUT_ALT1].id;
+-	std_as_in_if0_desc.iInterface = us[STR_AS_IN_ALT0].id;
+-	std_as_in_if1_desc.iInterface = us[STR_AS_IN_ALT1].id;
+-
+-	if (FUOUT_EN(uac2_opts)) {
+-		u8 *i_feature = (u8 *)out_feature_unit_desc +
+-				out_feature_unit_desc->bLength - 1;
+-		*i_feature = us[STR_FU_OUT].id;
+-	}
+-	if (FUIN_EN(uac2_opts)) {
+-		u8 *i_feature = (u8 *)in_feature_unit_desc +
+-				in_feature_unit_desc->bLength - 1;
+-		*i_feature = us[STR_FU_IN].id;
+-	}
+-
++	std_as_out_if2_desc.iInterface = us[STR_AS_OUT_ALT1].id;
+ 
+ 	/* Initialize the configurable parameters */
+ 	usb_out_it_desc.bNrChannels = num_channels(uac2_opts->c_chmask);
+ 	usb_out_it_desc.bmChannelConfig = cpu_to_le32(uac2_opts->c_chmask);
+-	io_in_it_desc.bNrChannels = num_channels(uac2_opts->p_chmask);
+-	io_in_it_desc.bmChannelConfig = cpu_to_le32(uac2_opts->p_chmask);
+ 	as_out_hdr_desc.bNrChannels = num_channels(uac2_opts->c_chmask);
+ 	as_out_hdr_desc.bmChannelConfig = cpu_to_le32(uac2_opts->c_chmask);
+-	as_in_hdr_desc.bNrChannels = num_channels(uac2_opts->p_chmask);
+-	as_in_hdr_desc.bmChannelConfig = cpu_to_le32(uac2_opts->p_chmask);
+ 	as_out_fmt1_desc.bSubslotSize = uac2_opts->c_ssize;
+ 	as_out_fmt1_desc.bBitResolution = uac2_opts->c_ssize * 8;
+-	as_in_fmt1_desc.bSubslotSize = uac2_opts->p_ssize;
+-	as_in_fmt1_desc.bBitResolution = uac2_opts->p_ssize * 8;
+-	if (FUOUT_EN(uac2_opts)) {
+-		__le32 *bma = (__le32 *)&out_feature_unit_desc->bmaControls[0];
+-		u32 control = 0;
+-
+-		if (uac2_opts->c_mute_present)
+-			control |= CONTROL_RDWR << FU_MUTE_CTRL;
+-		if (uac2_opts->c_volume_present)
+-			control |= CONTROL_RDWR << FU_VOL_CTRL;
+-		*bma = cpu_to_le32(control);
+-	}
+-	if (FUIN_EN(uac2_opts)) {
+-		__le32 *bma = (__le32 *)&in_feature_unit_desc->bmaControls[0];
+-		u32 control = 0;
+-
+-		if (uac2_opts->p_mute_present)
+-			control |= CONTROL_RDWR << FU_MUTE_CTRL;
+-		if (uac2_opts->p_volume_present)
+-			control |= CONTROL_RDWR << FU_VOL_CTRL;
+-		*bma = cpu_to_le32(control);
+-	}
+-
+-	snprintf(clksrc_in, sizeof(clksrc_in), "%uHz", uac2_opts->p_srate);
+-	snprintf(clksrc_out, sizeof(clksrc_out), "%uHz", uac2_opts->c_srate);
++	as_out_hdr_desc_special.bNrChannels = num_channels(uac2_opts->c_chmask);
++	as_out_hdr_desc_special.bmChannelConfig = cpu_to_le32(uac2_opts->c_chmask);
+ 
+ 	ret = usb_interface_id(cfg, fn);
+ 	if (ret < 0) {
+ 		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-		goto err_free_fu;
++		return -ENODEV;
+ 	}
+ 	iad_desc.bFirstInterface = ret;
+-
+ 	std_ac_if_desc.bInterfaceNumber = ret;
+ 	uac2->ac_intf = ret;
+ 	uac2->ac_alt = 0;
+ 
+-	if (EPOUT_EN(uac2_opts)) {
+-		ret = usb_interface_id(cfg, fn);
+-		if (ret < 0) {
+-			dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-			goto err_free_fu;
+-		}
+-		std_as_out_if0_desc.bInterfaceNumber = ret;
+-		std_as_out_if1_desc.bInterfaceNumber = ret;
+-		std_as_out_if1_desc.bNumEndpoints = 1;
+-		uac2->as_out_intf = ret;
+-		uac2->as_out_alt = 0;
+-
+-		if (EPOUT_FBACK_IN_EN(uac2_opts)) {
+-			fs_epout_desc.bmAttributes =
+-			  USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC;
+-			hs_epout_desc.bmAttributes =
+-			  USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC;
+-			ss_epout_desc.bmAttributes =
+-			  USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC;
+-			std_as_out_if1_desc.bNumEndpoints++;
+-		} else {
+-			fs_epout_desc.bmAttributes =
+-			  USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ADAPTIVE;
+-			hs_epout_desc.bmAttributes =
+-			  USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ADAPTIVE;
+-			ss_epout_desc.bmAttributes =
+-			  USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ADAPTIVE;
+-		}
+-	}
+-
+-	if (EPIN_EN(uac2_opts)) {
+-		ret = usb_interface_id(cfg, fn);
+-		if (ret < 0) {
+-			dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-			goto err_free_fu;
+-		}
+-		std_as_in_if0_desc.bInterfaceNumber = ret;
+-		std_as_in_if1_desc.bInterfaceNumber = ret;
+-		uac2->as_in_intf = ret;
+-		uac2->as_in_alt = 0;
+-	}
+-
+-	std_ac_if_desc.bNumEndpoints = 0;
+-	if (FUOUT_EN(uac2_opts) || FUIN_EN(uac2_opts)) {
+-		uac2->int_ep = usb_ep_autoconfig(gadget, &fs_ep_int_desc);
+-		if (!uac2->int_ep) {
+-			dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-			ret = -ENODEV;
+-			goto err_free_fu;
+-		}
+-
+-		std_ac_if_desc.bNumEndpoints = 1;
+-	}
+-
+-	/* Calculate wMaxPacketSize according to audio bandwidth */
+-	ret = set_ep_max_packet_size(uac2_opts, &fs_epin_desc, USB_SPEED_FULL,
+-				     true);
+-	if (ret < 0) {
+-		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-		return ret;
+-	}
+-
+-	ret = set_ep_max_packet_size(uac2_opts, &fs_epout_desc, USB_SPEED_FULL,
+-				     false);
+-	if (ret < 0) {
+-		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-		return ret;
+-	}
+-
+-	ret = set_ep_max_packet_size(uac2_opts, &hs_epin_desc, USB_SPEED_HIGH,
+-				     true);
+-	if (ret < 0) {
+-		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-		return ret;
+-	}
+-
+-	ret = set_ep_max_packet_size(uac2_opts, &hs_epout_desc, USB_SPEED_HIGH,
+-				     false);
+-	if (ret < 0) {
+-		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-		return ret;
+-	}
+-
+-	ret = set_ep_max_packet_size(uac2_opts, &ss_epin_desc, USB_SPEED_SUPER,
+-				     true);
++	ret = usb_interface_id(cfg, fn);
+ 	if (ret < 0) {
+ 		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-		return ret;
++		return -ENODEV;
+ 	}
++	std_as_out_if0_desc.bInterfaceNumber = ret;
++	std_as_out_if1_desc.bInterfaceNumber = ret;
++	std_as_out_if2_desc.bInterfaceNumber = ret;
++	uac2->as_out_intf = ret;
++	uac2->as_out_alt = 0;
+ 
+-	ret = set_ep_max_packet_size(uac2_opts, &ss_epout_desc, USB_SPEED_SUPER,
+-				     false);
+-	if (ret < 0) {
++	agdev->out_ep = usb_ep_autoconfig(gadget, &fs_epout_desc);
++	if (!agdev->out_ep) {
+ 		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-		return ret;
++		return -ENODEV;
+ 	}
+ 
+-	if (EPOUT_EN(uac2_opts)) {
+-		agdev->out_ep = usb_ep_autoconfig(gadget, &fs_epout_desc);
+-		if (!agdev->out_ep) {
+-			dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-			ret = -ENODEV;
+-			goto err_free_fu;
+-		}
+-		if (EPOUT_FBACK_IN_EN(uac2_opts)) {
+-			agdev->in_ep_fback = usb_ep_autoconfig(gadget,
+-						       &fs_epin_fback_desc);
+-			if (!agdev->in_ep_fback) {
+-				dev_err(dev, "%s:%d Error!\n",
+-					__func__, __LINE__);
+-				ret = -ENODEV;
+-				goto err_free_fu;
+-			}
+-		}
+-	}
+-
+-	if (EPIN_EN(uac2_opts)) {
+-		agdev->in_ep = usb_ep_autoconfig(gadget, &fs_epin_desc);
+-		if (!agdev->in_ep) {
+-			dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-			ret = -ENODEV;
+-			goto err_free_fu;
+-		}
+-	}
+-
+-	agdev->in_ep_maxpsize = max_t(u16,
+-				le16_to_cpu(fs_epin_desc.wMaxPacketSize),
+-				le16_to_cpu(hs_epin_desc.wMaxPacketSize));
+-	agdev->out_ep_maxpsize = max_t(u16,
+-				le16_to_cpu(fs_epout_desc.wMaxPacketSize),
+-				le16_to_cpu(hs_epout_desc.wMaxPacketSize));
+-
+-	agdev->in_ep_maxpsize = max_t(u16, agdev->in_ep_maxpsize,
+-				le16_to_cpu(ss_epin_desc.wMaxPacketSize));
+-	agdev->out_ep_maxpsize = max_t(u16, agdev->out_ep_maxpsize,
+-				le16_to_cpu(ss_epout_desc.wMaxPacketSize));
+-
+-	ss_epin_desc_comp.wBytesPerInterval = ss_epin_desc.wMaxPacketSize;
+-	ss_epout_desc_comp.wBytesPerInterval = ss_epout_desc.wMaxPacketSize;
+-
+-	// HS and SS endpoint addresses are copied from autoconfigured FS descriptors
+-	hs_ep_int_desc.bEndpointAddress = fs_ep_int_desc.bEndpointAddress;
++	agdev->out_ep_maxpsize = le16_to_cpu(fs_epout_desc.wMaxPacketSize);
+ 	hs_epout_desc.bEndpointAddress = fs_epout_desc.bEndpointAddress;
+-	hs_epin_fback_desc.bEndpointAddress = fs_epin_fback_desc.bEndpointAddress;
+-	hs_epin_desc.bEndpointAddress = fs_epin_desc.bEndpointAddress;
+-	ss_epout_desc.bEndpointAddress = fs_epout_desc.bEndpointAddress;
+-	ss_epin_fback_desc.bEndpointAddress = fs_epin_fback_desc.bEndpointAddress;
+-	ss_epin_desc.bEndpointAddress = fs_epin_desc.bEndpointAddress;
+-	ss_ep_int_desc.bEndpointAddress = fs_ep_int_desc.bEndpointAddress;
++	hs_epout_desc.wMaxPacketSize = fs_epout_desc.wMaxPacketSize;
+ 
+-	setup_descriptor(uac2_opts);
+-
+-	ret = usb_assign_descriptors(fn, fs_audio_desc, hs_audio_desc, ss_audio_desc,
+-				     ss_audio_desc);
++	ret = usb_assign_descriptors(fn, fs_audio_desc, hs_audio_desc,
++				     ss_audio_desc, ss_audio_desc);
+ 	if (ret)
+-		goto err_free_fu;
++		return ret;
+ 
+ 	agdev->gadget = gadget;
+ 
+-	agdev->params.p_chmask = uac2_opts->p_chmask;
+-	agdev->params.p_srate = uac2_opts->p_srate;
+-	agdev->params.p_ssize = uac2_opts->p_ssize;
+-	if (FUIN_EN(uac2_opts)) {
+-		agdev->params.p_fu.id = USB_IN_FU_ID;
+-		agdev->params.p_fu.mute_present = uac2_opts->p_mute_present;
+-		agdev->params.p_fu.volume_present = uac2_opts->p_volume_present;
+-		agdev->params.p_fu.volume_min = uac2_opts->p_volume_min;
+-		agdev->params.p_fu.volume_max = uac2_opts->p_volume_max;
+-		agdev->params.p_fu.volume_res = uac2_opts->p_volume_res;
+-	}
+ 	agdev->params.c_chmask = uac2_opts->c_chmask;
+ 	agdev->params.c_srate = uac2_opts->c_srate;
+ 	agdev->params.c_ssize = uac2_opts->c_ssize;
+-	if (FUOUT_EN(uac2_opts)) {
+-		agdev->params.c_fu.id = USB_OUT_FU_ID;
+-		agdev->params.c_fu.mute_present = uac2_opts->c_mute_present;
+-		agdev->params.c_fu.volume_present = uac2_opts->c_volume_present;
+-		agdev->params.c_fu.volume_min = uac2_opts->c_volume_min;
+-		agdev->params.c_fu.volume_max = uac2_opts->c_volume_max;
+-		agdev->params.c_fu.volume_res = uac2_opts->c_volume_res;
+-	}
+ 	agdev->params.req_number = uac2_opts->req_number;
+-	agdev->params.fb_max = uac2_opts->fb_max;
+-
+-	if (FUOUT_EN(uac2_opts) || FUIN_EN(uac2_opts))
+-    agdev->notify = afunc_notify;
+-
+-	ret = g_audio_setup(agdev, "UAC2 PCM", "UAC2_Gadget");
+-	if (ret)
+-		goto err_free_descs;
+-
+-	return 0;
+-
+-err_free_descs:
+-	usb_free_all_descriptors(fn);
+-	agdev->gadget = NULL;
+-err_free_fu:
+-	kfree(out_feature_unit_desc);
+-	out_feature_unit_desc = NULL;
+-	kfree(in_feature_unit_desc);
+-	in_feature_unit_desc = NULL;
+-	return ret;
+-}
+-
+-static void
+-afunc_notify_complete(struct usb_ep *_ep, struct usb_request *req)
+-{
+-	struct g_audio *agdev = req->context;
+-	struct f_uac2 *uac2 = func_to_uac2(&agdev->func);
+-
+-	atomic_dec(&uac2->int_count);
+-	kfree(req->buf);
+-	usb_ep_free_request(_ep, req);
+-}
+-
+-static int
+-afunc_notify(struct g_audio *agdev, int unit_id, int cs)
+-{
+-	struct f_uac2 *uac2 = func_to_uac2(&agdev->func);
+-	struct usb_request *req;
+-	struct uac2_interrupt_data_msg *msg;
+-	u16 w_index, w_value;
+-	int ret;
+-
+-	if (!uac2->int_ep->enabled)
+-		return 0;
+-
+-	if (atomic_inc_return(&uac2->int_count) > UAC2_DEF_INT_REQ_NUM) {
+-		atomic_dec(&uac2->int_count);
+-		return 0;
+-	}
+-
+-	req = usb_ep_alloc_request(uac2->int_ep, GFP_ATOMIC);
+-	if (req == NULL) {
+-		ret = -ENOMEM;
+-		goto err_dec_int_count;
+-	}
+-
+-	msg = kzalloc(sizeof(*msg), GFP_ATOMIC);
+-	if (msg == NULL) {
+-		ret = -ENOMEM;
+-		goto err_free_request;
++	ret = g_audio_setup(agdev, "FIIO UAC2", "FIIO_UAC2_Gadget");
++	if (ret) {
++		usb_free_all_descriptors(fn);
++		agdev->gadget = NULL;
+ 	}
+ 
+-	w_index = unit_id << 8 | uac2->ac_intf;
+-	w_value = cs << 8;
+-
+-	msg->bInfo = 0; /* Non-vendor, interface interrupt */
+-	msg->bAttribute = UAC2_CS_CUR;
+-	msg->wIndex = cpu_to_le16(w_index);
+-	msg->wValue = cpu_to_le16(w_value);
+-
+-	req->length = sizeof(*msg);
+-	req->buf = msg;
+-	req->context = agdev;
+-	req->complete = afunc_notify_complete;
+-
+-	ret = usb_ep_queue(uac2->int_ep, req, GFP_ATOMIC);
+-
+-	if (ret)
+-		goto err_free_msg;
+-
+-	return 0;
+-
+-err_free_msg:
+-	kfree(msg);
+-err_free_request:
+-	usb_ep_free_request(uac2->int_ep, req);
+-err_dec_int_count:
+-	atomic_dec(&uac2->int_count);
+-
+ 	return ret;
+ }
+ 
+@@ -1341,52 +540,49 @@ afunc_set_alt(struct usb_function *fn, unsigned intf, unsigned alt)
+ 	struct usb_composite_dev *cdev = fn->config->cdev;
+ 	struct f_uac2 *uac2 = func_to_uac2(fn);
+ 	struct g_audio *agdev = func_to_g_audio(fn);
++	struct f_uac2_opts *opts = g_audio_to_uac2_opts(agdev);
+ 	struct usb_gadget *gadget = cdev->gadget;
+ 	struct device *dev = &gadget->dev;
+ 	int ret = 0;
+ 
+-	/* No i/f has more than 2 alt settings */
+-	if (alt > 1) {
+-		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+-		return -EINVAL;
+-	}
+-
++	/* No i/f has more than 3 alt settings */
+ 	if (intf == uac2->ac_intf) {
+ 		/* Control I/f has only 1 AltSetting - 0 */
+ 		if (alt) {
+ 			dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+ 			return -EINVAL;
+ 		}
+-
+-		/* restart interrupt endpoint */
+-		if (uac2->int_ep) {
+-			usb_ep_disable(uac2->int_ep);
+-			config_ep_by_speed(gadget, &agdev->func, uac2->int_ep);
+-			usb_ep_enable(uac2->int_ep);
+-		}
+-
+ 		return 0;
+ 	}
+ 
+-	if (intf == uac2->as_out_intf) {
+-		uac2->as_out_alt = alt;
+-
+-		if (alt)
+-			ret = u_audio_start_capture(&uac2->g_audio);
+-		else
+-			u_audio_stop_capture(&uac2->g_audio);
+-	} else if (intf == uac2->as_in_intf) {
+-		uac2->as_in_alt = alt;
+-
+-		if (alt)
+-			ret = u_audio_start_playback(&uac2->g_audio);
+-		else
+-			u_audio_stop_playback(&uac2->g_audio);
+-	} else {
++	if (intf != uac2->as_out_intf) {
+ 		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+ 		return -EINVAL;
+ 	}
+ 
++	if (alt) {
++		if (uac2->as_out_alt) {
++			pr_warn("%s stop capture before switching mode!\n",
++				__func__);
++			u_audio_stop_capture(agdev);
++		}
++		pr_warn("%s start capture data mode = %s!\n", __func__,
++			alt == 2 ? "DSD Native" : "DOP Or PCM");
++		uac2->as_out_alt = alt;
++		opts->format = alt != 1;
++		ret = u_audio_start_capture(agdev);
++	} else {
++		pr_warn("%s stop capture data!\n", __func__);
++		uac2->as_out_alt = 0;
++		u_audio_stop_capture(agdev);
++	}
++
++	if (!opts->setup) {
++		opts->setup_changed = true;
++		opts->setup = true;
++	}
++	opts->uac2_status = false;
++
+ 	return ret;
+ }
+ 
+@@ -1414,13 +610,13 @@ static void
+ afunc_disable(struct usb_function *fn)
+ {
+ 	struct f_uac2 *uac2 = func_to_uac2(fn);
++	struct g_audio *agdev = func_to_g_audio(fn);
++
++	uac2_report_stop(g_audio_to_uac2_opts(agdev));
+ 
+ 	uac2->as_in_alt = 0;
+ 	uac2->as_out_alt = 0;
+-	u_audio_stop_capture(&uac2->g_audio);
+-	u_audio_stop_playback(&uac2->g_audio);
+-	if (uac2->int_ep)
+-		usb_ep_disable(uac2->int_ep);
++	u_audio_stop_capture(agdev);
+ }
+ 
+ static int
+@@ -1435,66 +631,21 @@ in_rq_cur(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+ 	u8 entity_id = (w_index >> 8) & 0xff;
+ 	u8 control_selector = w_value >> 8;
+ 	int value = -EOPNOTSUPP;
+-	int p_srate, c_srate;
+-
+-	p_srate = opts->p_srate;
+-	c_srate = opts->c_srate;
+-
+-	if ((entity_id == USB_IN_CLK_ID) || (entity_id == USB_OUT_CLK_ID)) {
+-		if (control_selector == UAC2_CS_CONTROL_SAM_FREQ) {
+-			struct cntrl_cur_lay3 c;
+ 
+-			memset(&c, 0, sizeof(struct cntrl_cur_lay3));
++	if (control_selector == UAC2_CS_CONTROL_SAM_FREQ) {
++		struct cntrl_cur_lay3 c;
+ 
+-			if (entity_id == USB_IN_CLK_ID)
+-				c.dCUR = cpu_to_le32(p_srate);
+-			else if (entity_id == USB_OUT_CLK_ID)
+-				c.dCUR = cpu_to_le32(c_srate);
+-
+-			value = min_t(unsigned int, w_length, sizeof(c));
+-			memcpy(req->buf, &c, value);
+-		} else if (control_selector == UAC2_CS_CONTROL_CLOCK_VALID) {
+-			*(u8 *)req->buf = 1;
+-			value = min_t(unsigned int, w_length, 1);
+-		} else {
+-			dev_err(&agdev->gadget->dev,
+-				"%s:%d control_selector=%d TODO!\n",
+-				__func__, __LINE__, control_selector);
+-		}
+-	} else if ((FUIN_EN(opts) && (entity_id == USB_IN_FU_ID)) ||
+-			(FUOUT_EN(opts) && (entity_id == USB_OUT_FU_ID))) {
+-		unsigned int is_playback = 0;
+-
+-		if (FUIN_EN(opts) && (entity_id == USB_IN_FU_ID))
+-			is_playback = 1;
+-
+-		if (control_selector == UAC_FU_MUTE) {
+-			unsigned int mute;
+-
+-			u_audio_get_mute(agdev, is_playback, &mute);
+-
+-			*(u8 *)req->buf = mute;
+-			value = min_t(unsigned int, w_length, 1);
+-		} else if (control_selector == UAC_FU_VOLUME) {
+-			struct cntrl_cur_lay2 c;
+-			s16 volume;
+-
+-			memset(&c, 0, sizeof(struct cntrl_cur_lay2));
+-
+-			u_audio_get_volume(agdev, is_playback, &volume);
+-			c.wCUR = cpu_to_le16(volume);
+-
+-			value = min_t(unsigned int, w_length, sizeof(c));
+-			memcpy(req->buf, &c, value);
+-		} else {
+-			dev_err(&agdev->gadget->dev,
+-				"%s:%d control_selector=%d TODO!\n",
+-				__func__, __LINE__, control_selector);
+-		}
++		c.dCUR = cpu_to_le32(entity_id == USB_OUT_CLK_ID ?
++				     opts->c_srate : 0);
++		value = min_t(unsigned int, w_length, sizeof(c));
++		memcpy(req->buf, &c, value);
++	} else if (control_selector == UAC2_CS_CONTROL_CLOCK_VALID) {
++		*(u8 *)req->buf = 1;
++		value = min_t(unsigned int, w_length, 1);
+ 	} else {
+ 		dev_err(&agdev->gadget->dev,
+-			"%s:%d entity_id=%d control_selector=%d TODO!\n",
+-			__func__, __LINE__, entity_id, control_selector);
++			"%s:%d control_selector=%d TODO!\n",
++			__func__, __LINE__, control_selector);
+ 	}
+ 
+ 	return value;
+@@ -1505,77 +656,26 @@ in_rq_range(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+ {
+ 	struct usb_request *req = fn->config->cdev->req;
+ 	struct g_audio *agdev = func_to_g_audio(fn);
+-	struct f_uac2_opts *opts = g_audio_to_uac2_opts(agdev);
+ 	u16 w_length = le16_to_cpu(cr->wLength);
+-	u16 w_index = le16_to_cpu(cr->wIndex);
+ 	u16 w_value = le16_to_cpu(cr->wValue);
+-	u8 entity_id = (w_index >> 8) & 0xff;
+ 	u8 control_selector = w_value >> 8;
++	struct cntrl_ranges_lay3 r;
+ 	int value = -EOPNOTSUPP;
+-	int p_srate, c_srate;
+-
+-	p_srate = opts->p_srate;
+-	c_srate = opts->c_srate;
+-
+-	if ((entity_id == USB_IN_CLK_ID) || (entity_id == USB_OUT_CLK_ID)) {
+-		if (control_selector == UAC2_CS_CONTROL_SAM_FREQ) {
+-			struct cntrl_range_lay3 r;
+-
+-			if (entity_id == USB_IN_CLK_ID)
+-				r.dMIN = cpu_to_le32(p_srate);
+-			else if (entity_id == USB_OUT_CLK_ID)
+-				r.dMIN = cpu_to_le32(c_srate);
+-			else
+-				return -EOPNOTSUPP;
+-
+-			r.dMAX = r.dMIN;
+-			r.dRES = 0;
+-			r.wNumSubRanges = cpu_to_le16(1);
++	int i;
+ 
+-			value = min_t(unsigned int, w_length, sizeof(r));
+-			memcpy(req->buf, &r, value);
+-		} else {
+-			dev_err(&agdev->gadget->dev,
+-				"%s:%d control_selector=%d TODO!\n",
+-				__func__, __LINE__, control_selector);
+-		}
+-	} else if ((FUIN_EN(opts) && (entity_id == USB_IN_FU_ID)) ||
+-			(FUOUT_EN(opts) && (entity_id == USB_OUT_FU_ID))) {
+-		unsigned int is_playback = 0;
+-
+-		if (FUIN_EN(opts) && (entity_id == USB_IN_FU_ID))
+-			is_playback = 1;
+-
+-		if (control_selector == UAC_FU_VOLUME) {
+-			struct cntrl_range_lay2 r;
+-			s16 max_db, min_db, res_db;
+-
+-			if (is_playback) {
+-				max_db = opts->p_volume_max;
+-				min_db = opts->p_volume_min;
+-				res_db = opts->p_volume_res;
+-			} else {
+-				max_db = opts->c_volume_max;
+-				min_db = opts->c_volume_min;
+-				res_db = opts->c_volume_res;
+-			}
+-
+-			r.wMAX = cpu_to_le16(max_db);
+-			r.wMIN = cpu_to_le16(min_db);
+-			r.wRES = cpu_to_le16(res_db);
+-			r.wNumSubRanges = cpu_to_le16(1);
+-
+-			value = min_t(unsigned int, w_length, sizeof(r));
+-			memcpy(req->buf, &r, value);
+-		} else {
+-			dev_err(&agdev->gadget->dev,
+-				"%s:%d control_selector=%d TODO!\n",
+-				__func__, __LINE__, control_selector);
++	if (control_selector == UAC2_CS_CONTROL_SAM_FREQ) {
++		r.wNumSubRanges = cpu_to_le16(UAC2_NUM_SRATES);
++		for (i = 0; i < UAC2_NUM_SRATES; i++) {
++			r.r[i].dMIN = cpu_to_le32(uac2_srates[i]);
++			r.r[i].dMAX = cpu_to_le32(uac2_srates[i]);
++			r.r[i].dRES = 0;
+ 		}
++		value = min_t(unsigned int, w_length, sizeof r);
++		memcpy(req->buf, &r, value);
+ 	} else {
+ 		dev_err(&agdev->gadget->dev,
+-			"%s:%d entity_id=%d control_selector=%d TODO!\n",
+-			__func__, __LINE__, entity_id, control_selector);
++			"%s:%d control_selector=%d TODO!\n",
++			__func__, __LINE__, control_selector);
+ 	}
+ 
+ 	return value;
+@@ -1592,82 +692,20 @@ ac_rq_in(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+ 		return -EOPNOTSUPP;
+ }
+ 
+-static void
+-out_rq_cur_complete(struct usb_ep *ep, struct usb_request *req)
+-{
+-	struct g_audio *agdev = req->context;
+-	struct usb_composite_dev *cdev = agdev->func.config->cdev;
+-	struct f_uac2_opts *opts = g_audio_to_uac2_opts(agdev);
+-	struct f_uac2 *uac2 = func_to_uac2(&agdev->func);
+-	struct usb_ctrlrequest *cr = &uac2->setup_cr;
+-	u16 w_index = le16_to_cpu(cr->wIndex);
+-	u16 w_value = le16_to_cpu(cr->wValue);
+-	u8 entity_id = (w_index >> 8) & 0xff;
+-	u8 control_selector = w_value >> 8;
+-
+-	if (req->status != 0) {
+-		dev_dbg(&cdev->gadget->dev, "completion err %d\n", req->status);
+-		return;
+-	}
+-
+-	if ((FUIN_EN(opts) && (entity_id == USB_IN_FU_ID)) ||
+-		(FUOUT_EN(opts) && (entity_id == USB_OUT_FU_ID))) {
+-		unsigned int is_playback = 0;
+-
+-		if (FUIN_EN(opts) && (entity_id == USB_IN_FU_ID))
+-			is_playback = 1;
+-
+-		if (control_selector == UAC_FU_MUTE) {
+-			u8 mute = *(u8 *)req->buf;
+-
+-			u_audio_set_mute(agdev, is_playback, mute);
+-
+-			return;
+-		} else if (control_selector == UAC_FU_VOLUME) {
+-			struct cntrl_cur_lay2 *c = req->buf;
+-			s16 volume;
+-
+-			volume = le16_to_cpu(c->wCUR);
+-			u_audio_set_volume(agdev, is_playback, volume);
+-
+-			return;
+-		} else {
+-			dev_err(&agdev->gadget->dev,
+-				"%s:%d control_selector=%d TODO!\n",
+-				__func__, __LINE__, control_selector);
+-			usb_ep_set_halt(ep);
+-		}
+-	}
+-}
+-
++/*
++ * The sampling rate the host sets is not used: the rate is taken from the size
++ * of the first data packet once streaming starts (u_audio_iso_complete()).
++ */
+ static int
+ out_rq_cur(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+ {
+-	struct usb_request *req = fn->config->cdev->req;
+-	struct g_audio *agdev = func_to_g_audio(fn);
+-	struct f_uac2_opts *opts = g_audio_to_uac2_opts(agdev);
+-	struct f_uac2 *uac2 = func_to_uac2(fn);
+ 	u16 w_length = le16_to_cpu(cr->wLength);
+-	u16 w_index = le16_to_cpu(cr->wIndex);
+ 	u16 w_value = le16_to_cpu(cr->wValue);
+-	u8 entity_id = (w_index >> 8) & 0xff;
+ 	u8 control_selector = w_value >> 8;
+ 
+-	if ((entity_id == USB_IN_CLK_ID) || (entity_id == USB_OUT_CLK_ID)) {
+-		if (control_selector == UAC2_CS_CONTROL_SAM_FREQ)
+-			return w_length;
+-	} else if ((FUIN_EN(opts) && (entity_id == USB_IN_FU_ID)) ||
+-			(FUOUT_EN(opts) && (entity_id == USB_OUT_FU_ID))) {
+-		memcpy(&uac2->setup_cr, cr, sizeof(*cr));
+-		req->context = agdev;
+-		req->complete = out_rq_cur_complete;
+-
++	if (control_selector == UAC2_CS_CONTROL_SAM_FREQ)
+ 		return w_length;
+-	} else {
+-		dev_err(&agdev->gadget->dev,
+-			"%s:%d entity_id=%d control_selector=%d TODO!\n",
+-			__func__, __LINE__, entity_id, control_selector);
+-	}
++
+ 	return -EOPNOTSUPP;
+ }
+ 
+@@ -1743,15 +781,7 @@ static struct configfs_item_operations f_uac2_item_ops = {
+ 	.release	= f_uac2_attr_release,
+ };
+ 
+-#define uac2_kstrtou32 kstrtou32
+-#define uac2_kstrtos16 kstrtos16
+-#define uac2_kstrtobool(s, base, res) kstrtobool((s), (res))
+-
+-static const char *u32_fmt = "%u\n";
+-static const char *s16_fmt = "%hd\n";
+-static const char *bool_fmt = "%u\n";
+-
+-#define UAC2_ATTRIBUTE(type, name)					\
++#define UAC2_ATTRIBUTE(name)						\
+ static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
+ 					 char *page)			\
+ {									\
+@@ -1759,7 +789,7 @@ static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
+ 	int result;							\
+ 									\
+ 	mutex_lock(&opts->lock);					\
+-	result = sprintf(page, type##_fmt, opts->name);			\
++	result = sprintf(page, "%u\n", opts->name);			\
+ 	mutex_unlock(&opts->lock);					\
+ 									\
+ 	return result;							\
+@@ -1770,7 +800,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
+ {									\
+ 	struct f_uac2_opts *opts = to_f_uac2_opts(item);		\
+ 	int ret;							\
+-	type num;							\
++	u32 num;							\
+ 									\
+ 	mutex_lock(&opts->lock);					\
+ 	if (opts->refcnt) {						\
+@@ -1778,7 +808,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
+ 		goto end;						\
+ 	}								\
+ 									\
+-	ret = uac2_kstrto##type(page, 0, &num);				\
++	ret = kstrtou32(page, 0, &num);					\
+ 	if (ret)							\
+ 		goto end;						\
+ 									\
+@@ -1792,83 +822,49 @@ end:									\
+ 									\
+ CONFIGFS_ATTR(f_uac2_opts_, name)
+ 
+-#define UAC2_ATTRIBUTE_SYNC(name)					\
+-static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
+-					 char *page)			\
+-{									\
+-	struct f_uac2_opts *opts = to_f_uac2_opts(item);		\
+-	int result;							\
+-	char *str;							\
+-									\
+-	mutex_lock(&opts->lock);					\
+-	switch (opts->name) {						\
+-	case USB_ENDPOINT_SYNC_ASYNC:					\
+-		str = "async";						\
+-		break;							\
+-	case USB_ENDPOINT_SYNC_ADAPTIVE:				\
+-		str = "adaptive";					\
+-		break;							\
+-	default:							\
+-		str = "unknown";					\
+-		break;							\
+-	}								\
+-	result = sprintf(page, "%s\n", str);				\
+-	mutex_unlock(&opts->lock);					\
+-									\
+-	return result;							\
+-}									\
+-									\
+-static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
+-					  const char *page, size_t len)	\
+-{									\
+-	struct f_uac2_opts *opts = to_f_uac2_opts(item);		\
+-	int ret = 0;							\
+-									\
+-	mutex_lock(&opts->lock);					\
+-	if (opts->refcnt) {						\
+-		ret = -EBUSY;						\
+-		goto end;						\
+-	}								\
+-									\
+-	if (!strncmp(page, "async", 5))					\
+-		opts->name = USB_ENDPOINT_SYNC_ASYNC;			\
+-	else if (!strncmp(page, "adaptive", 8))				\
+-		opts->name = USB_ENDPOINT_SYNC_ADAPTIVE;		\
+-	else {								\
+-		ret = -EINVAL;						\
+-		goto end;						\
+-	}								\
+-									\
+-	ret = len;							\
+-									\
+-end:									\
+-	mutex_unlock(&opts->lock);					\
+-	return ret;							\
+-}									\
+-									\
+-CONFIGFS_ATTR(f_uac2_opts_, name)
++UAC2_ATTRIBUTE(p_chmask);
++UAC2_ATTRIBUTE(p_srate);
++UAC2_ATTRIBUTE(p_ssize);
++UAC2_ATTRIBUTE(c_chmask);
++UAC2_ATTRIBUTE(c_srate);
++UAC2_ATTRIBUTE(c_ssize);
++UAC2_ATTRIBUTE(req_number);
++
++static ssize_t f_uac2_opts_product_name_show(struct config_item *item,
++					     char *page)
++{
++	struct f_uac2_opts *opts = to_f_uac2_opts(item);
++	int result;
++
++	mutex_lock(&opts->lock);
++	result = sprintf(page, "%s\n", opts->product_name ?: "");
++	mutex_unlock(&opts->lock);
++
++	return result;
++}
++
++static ssize_t f_uac2_opts_product_name_store(struct config_item *item,
++					      const char *page, size_t len)
++{
++	struct f_uac2_opts *opts = to_f_uac2_opts(item);
++	int ret;
+ 
+-UAC2_ATTRIBUTE(u32, p_chmask);
+-UAC2_ATTRIBUTE(u32, p_srate);
+-UAC2_ATTRIBUTE(u32, p_ssize);
+-UAC2_ATTRIBUTE(u32, c_chmask);
+-UAC2_ATTRIBUTE(u32, c_srate);
+-UAC2_ATTRIBUTE_SYNC(c_sync);
+-UAC2_ATTRIBUTE(u32, c_ssize);
+-UAC2_ATTRIBUTE(u32, req_number);
+-
+-UAC2_ATTRIBUTE(bool, p_mute_present);
+-UAC2_ATTRIBUTE(bool, p_volume_present);
+-UAC2_ATTRIBUTE(s16, p_volume_min);
+-UAC2_ATTRIBUTE(s16, p_volume_max);
+-UAC2_ATTRIBUTE(s16, p_volume_res);
+-
+-UAC2_ATTRIBUTE(bool, c_mute_present);
+-UAC2_ATTRIBUTE(bool, c_volume_present);
+-UAC2_ATTRIBUTE(s16, c_volume_min);
+-UAC2_ATTRIBUTE(s16, c_volume_max);
+-UAC2_ATTRIBUTE(s16, c_volume_res);
+-UAC2_ATTRIBUTE(u32, fb_max);
++	mutex_lock(&opts->lock);
++	if (opts->refcnt) {
++		ret = -EBUSY;
++		goto end;
++	}
++
++	kfree(opts->product_name);
++	opts->product_name = kasprintf(GFP_KERNEL, "%s", page);
++	pr_info("%s,product_name = %s\n", __func__, opts->product_name);
++	ret = len;
++end:
++	mutex_unlock(&opts->lock);
++	return ret;
++}
++
++CONFIGFS_ATTR(f_uac2_opts_, product_name);
+ 
+ static struct configfs_attribute *f_uac2_attrs[] = {
+ 	&f_uac2_opts_attr_p_chmask,
+@@ -1877,22 +873,8 @@ static struct configfs_attribute *f_uac2_attrs[] = {
+ 	&f_uac2_opts_attr_c_chmask,
+ 	&f_uac2_opts_attr_c_srate,
+ 	&f_uac2_opts_attr_c_ssize,
+-	&f_uac2_opts_attr_c_sync,
+ 	&f_uac2_opts_attr_req_number,
+-	&f_uac2_opts_attr_fb_max,
+-
+-	&f_uac2_opts_attr_p_mute_present,
+-	&f_uac2_opts_attr_p_volume_present,
+-	&f_uac2_opts_attr_p_volume_min,
+-	&f_uac2_opts_attr_p_volume_max,
+-	&f_uac2_opts_attr_p_volume_res,
+-
+-	&f_uac2_opts_attr_c_mute_present,
+-	&f_uac2_opts_attr_c_volume_present,
+-	&f_uac2_opts_attr_c_volume_min,
+-	&f_uac2_opts_attr_c_volume_max,
+-	&f_uac2_opts_attr_c_volume_res,
+-
++	&f_uac2_opts_attr_product_name,
+ 	NULL,
+ };
+ 
+@@ -1907,11 +889,14 @@ static void afunc_free_inst(struct usb_function_instance *f)
+ 	struct f_uac2_opts *opts;
+ 
+ 	opts = container_of(f, struct f_uac2_opts, func_inst);
++	cancel_work_sync(&opts->work);
++	kfree(opts->product_name);
+ 	kfree(opts);
+ }
+ 
+ static struct usb_function_instance *afunc_alloc_inst(void)
+ {
++	static bool uac2_device_registered;
+ 	struct f_uac2_opts *opts;
+ 
+ 	opts = kzalloc(sizeof(*opts), GFP_KERNEL);
+@@ -1924,28 +909,22 @@ static struct usb_function_instance *afunc_alloc_inst(void)
+ 	config_group_init_type_name(&opts->func_inst.group, "",
+ 				    &f_uac2_func_type);
+ 
+-	opts->p_chmask = UAC2_DEF_PCHMASK;
+-	opts->p_srate = UAC2_DEF_PSRATE;
+-	opts->p_ssize = UAC2_DEF_PSSIZE;
+ 	opts->c_chmask = UAC2_DEF_CCHMASK;
+ 	opts->c_srate = UAC2_DEF_CSRATE;
+ 	opts->c_ssize = UAC2_DEF_CSSIZE;
+-	opts->c_sync = UAC2_DEF_CSYNC;
+-
+-	opts->p_mute_present = UAC2_DEF_MUTE_PRESENT;
+-	opts->p_volume_present = UAC2_DEF_VOLUME_PRESENT;
+-	opts->p_volume_min = UAC2_DEF_MIN_DB;
+-	opts->p_volume_max = UAC2_DEF_MAX_DB;
+-	opts->p_volume_res = UAC2_DEF_RES_DB;
++	opts->req_number = UAC2_DEF_REQ_NUM;
+ 
+-	opts->c_mute_present = UAC2_DEF_MUTE_PRESENT;
+-	opts->c_volume_present = UAC2_DEF_VOLUME_PRESENT;
+-	opts->c_volume_min = UAC2_DEF_MIN_DB;
+-	opts->c_volume_max = UAC2_DEF_MAX_DB;
+-	opts->c_volume_res = UAC2_DEF_RES_DB;
++	/* Stock registers it per instance; only one instance is ever made */
++	if (!uac2_device_registered) {
++		if (misc_register(&uac2_device)) {
++			pr_err("%s: uac2_device register failed.\n", __func__);
++			kfree(opts);
++			return ERR_PTR(-ENOMEM);
++		}
++		uac2_device_registered = true;
++	}
++	INIT_WORK(&opts->work, uac2_sendevent_work);
+ 
+-	opts->req_number = UAC2_DEF_REQ_NUM;
+-	opts->fb_max = UAC2_DEF_FB_MAX;
+ 	return &opts->func_inst;
+ }
+ 
+@@ -1965,16 +944,15 @@ static void afunc_free(struct usb_function *f)
+ static void afunc_unbind(struct usb_configuration *c, struct usb_function *f)
+ {
+ 	struct g_audio *agdev = func_to_g_audio(f);
++	struct f_uac2_opts *opts = g_audio_to_uac2_opts(agdev);
++
++	uac2_report_stop(opts);
++	opts->setup = false;
+ 
+ 	g_audio_cleanup(agdev);
+ 	usb_free_all_descriptors(f);
+ 
+ 	agdev->gadget = NULL;
+-
+-	kfree(out_feature_unit_desc);
+-	out_feature_unit_desc = NULL;
+-	kfree(in_feature_unit_desc);
+-	in_feature_unit_desc = NULL;
+ }
+ 
+ static struct usb_function *afunc_alloc(struct usb_function_instance *fi)
+diff --git a/drivers/usb/gadget/function/u_audio.c b/drivers/usb/gadget/function/u_audio.c
+index f815bd2b9..8014552e8 100644
+--- a/drivers/usb/gadget/function/u_audio.c
++++ b/drivers/usb/gadget/function/u_audio.c
+@@ -22,6 +22,7 @@
+ #include <linux/usb/audio.h>
+ 
+ #include "u_audio.h"
++#include "u_uac2.h"
+ 
+ #define BUFF_SIZE_MAX	(PAGE_SIZE * 16)
+ #define PRD_SIZE_MAX	PAGE_SIZE
+@@ -82,6 +83,9 @@ struct snd_uac_chip {
+ 	unsigned int p_pktsize;
+ 	unsigned int p_pktsize_residue;
+ 	unsigned int p_framesize;
++
++	/* capture rate is taken from the first data packet (FiiO USB DAC) */
++	bool c_srate_from_packet;
+ };
+ 
+ static const struct snd_pcm_hardware uac_pcm_hardware = {
+@@ -144,6 +148,65 @@ static void u_audio_set_fback_frequency(enum usb_device_speed speed,
+ 	*(__le32 *)buf = cpu_to_le32(ff);
+ }
+ 
++/*
++ * FiiO M21 USB DAC: the host's SET_CUR of the sampling rate is not used. The
++ * rate is derived from the size of the first OUT packet instead (2 channels
++ * of 32-bit samples, one packet every 2 high-speed microframes).
++ */
++static int get_freq_from_index(int actual)
++{
++	switch (actual) {
++	case 64:
++		return 32000;
++	case 88:
++		return 44100;
++	case 176:
++		return 88200;
++	case 192:
++		return 96000;
++	case 352:
++	case 360:
++		return 176400;
++	case 384:
++		return 192000;
++	case 704:
++	case 712:
++		return 352800;
++	case 768:
++		return 384000;
++	case 1408:
++	case 1416:
++		return 705600;
++	case 1536:
++		return 768000;
++	default:
++		return 48000;
++	}
++}
++
++static void u_audio_capture_srate_update(struct snd_uac_chip *uac,
++					 struct usb_request *req)
++{
++	struct g_audio *audio_dev = uac->audio_dev;
++	struct f_uac2_opts *opts;
++	int srate;
++
++	if (!IS_ENABLED(CONFIG_USB_F_UAC2))
++		return;
++	opts = g_audio_to_uac2_opts(audio_dev);
++	if (!opts->srate_have_update || req->status || !req->actual)
++		return;
++
++	opts->srate_have_update = false;
++	srate = get_freq_from_index(req->actual);
++	audio_dev->params.c_srate = srate;
++	opts->c_srate = srate;
++	pr_err("%s: req->actual = %d params->c_srate=%d\n", __func__,
++	       req->actual, audio_dev->params.c_srate);
++	opts->uac2_status = true;
++	queue_work(system_wq, &opts->work);
++}
++
+ static void u_audio_iso_complete(struct usb_ep *ep, struct usb_request *req)
+ {
+ 	unsigned int pending;
+@@ -171,6 +234,9 @@ static void u_audio_iso_complete(struct usb_ep *ep, struct usb_request *req)
+ 		pr_debug("%s: iso_complete status(%d) %d/%d\n",
+ 			__func__, status, req->actual, req->length);
+ 
++	if (prm == &uac->c_prm && uac->c_srate_from_packet)
++		u_audio_capture_srate_update(uac, req);
++
+ 	substream = prm->ss;
+ 
+ 	/* Do nothing if ALSA isn't active */
+@@ -493,6 +559,11 @@ int u_audio_start_capture(struct g_audio *audio_dev)
+ 		return ret;
+ 	}
+ 
++	uac->c_srate_from_packet = IS_ENABLED(CONFIG_USB_F_UAC2) &&
++		audio_dev->func.name && !strcmp(audio_dev->func.name, "uac2_func");
++	if (uac->c_srate_from_packet)
++		g_audio_to_uac2_opts(audio_dev)->srate_have_update = true;
++
+ 	for (i = 0; i < params->req_number; i++) {
+ 		if (!prm->reqs[i]) {
+ 			req = usb_ep_alloc_request(ep, GFP_ATOMIC);
+diff --git a/drivers/usb/gadget/function/u_uac2.h b/drivers/usb/gadget/function/u_uac2.h
+index a73b35774..f239fb4d2 100644
+--- a/drivers/usb/gadget/function/u_uac2.h
++++ b/drivers/usb/gadget/function/u_uac2.h
+@@ -14,24 +14,13 @@
+ #define U_UAC2_H
+ 
+ #include <linux/usb/composite.h>
++#include <linux/workqueue.h>
+ 
+-#define UAC2_DEF_PCHMASK 0x3
+-#define UAC2_DEF_PSRATE 48000
+-#define UAC2_DEF_PSSIZE 2
++/* FiiO M21 USB DAC: OUT (host to device) only */
+ #define UAC2_DEF_CCHMASK 0x3
+-#define UAC2_DEF_CSRATE 64000
+-#define UAC2_DEF_CSSIZE 2
+-#define UAC2_DEF_CSYNC		USB_ENDPOINT_SYNC_ASYNC
+-
+-#define UAC2_DEF_MUTE_PRESENT	1
+-#define UAC2_DEF_VOLUME_PRESENT 1
+-#define UAC2_DEF_MIN_DB		(-100*256)	/* -100 dB */
+-#define UAC2_DEF_MAX_DB		0		/* 0 dB */
+-#define UAC2_DEF_RES_DB		(1*256)		/* 1 dB */
+-
+-#define UAC2_DEF_REQ_NUM 2
+-#define UAC2_DEF_FB_MAX 5
+-#define UAC2_DEF_INT_REQ_NUM	10
++#define UAC2_DEF_CSRATE 48000
++#define UAC2_DEF_CSSIZE 4
++#define UAC2_DEF_REQ_NUM 64
+ 
+ struct f_uac2_opts {
+ 	struct usb_function_instance	func_inst;
+@@ -41,26 +30,24 @@ struct f_uac2_opts {
+ 	int				c_chmask;
+ 	int				c_srate;
+ 	int				c_ssize;
+-	int				c_sync;
+-
+-	bool			p_mute_present;
+-	bool			p_volume_present;
+-	s16				p_volume_min;
+-	s16				p_volume_max;
+-	s16				p_volume_res;
+-
+-	bool			c_mute_present;
+-	bool			c_volume_present;
+-	s16				c_volume_min;
+-	s16				c_volume_max;
+-	s16				c_volume_res;
+-
+ 	int				req_number;
+-	int				fb_max;
+ 	bool			bound;
+ 
+ 	struct mutex			lock;
+ 	int				refcnt;
++
++	/* set when capture starts; cleared once the rate is known */
++	bool			srate_have_update;
++	/* sends the USB DAC change uevent */
++	struct work_struct		work;
++	int				format;		/* 0: PCM or DoP, 1: native DSD */
++	bool			uac2_status;	/* streaming reported */
++	bool			setup_changed;
++	bool			setup;
++	char			*product_name;
+ };
+ 
++struct g_audio;
++struct f_uac2_opts *g_audio_to_uac2_opts(struct g_audio *agdev);
++
+ #endif
+-- 
+2.52.0
+

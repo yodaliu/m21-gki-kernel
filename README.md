@@ -8,7 +8,7 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0 and 1.1.1, A
 
 - **GKI**：Android 13 裝置的 kernel 分成兩部分：通用 kernel 映像（boot 分區）和廠商的驅動模組（vendor_boot、vendor_dlkm、system_dlkm 分區裡的 `.ko`）。只要 kernel 對模組提供的介面不變，就能只換 boot 分區，原廠模組照樣載入。
 - **KMI 與 CRC**：kernel 對模組提供的符號介面叫 KMI。每個導出符號都有一個由型別算出來的 CRC，模組載入時會比對，不符就拒絕載入。本專案每次建置都和 `kmi/` 的參考檔比對，確保 CRC 不變。
-- **原廠 kernel**：FiiO 的 kernel 是 ACK 5.15.41 加上 FiiO 的修改，原始碼沒有公開。本專案改用較新的公開 ACK，用補丁補回 M21 必要的行為（例如按鍵處理），並在 config 開啟原廠實際內建、但 config 沒有顯示的 `i2c-gpio` 驅動。原因見指南第 2、8 節。
+- **原廠 kernel**：FiiO 的 kernel 是 ACK 5.15.41 加上 FiiO 的修改，原始碼沒有公開。本專案改用較新的公開 ACK，用補丁補回 FiiO 在 kernel 本體的修改（按鍵、USB DAC 模式、外接 USB DAC 等，清單見指南 2.5 節），並在 config 開啟原廠實際內建、但 config 沒有顯示的驅動（`i2c-gpio`、NTFS）。原因見指南第 2、8 節。
 - **分支**：`main` 是 kernel、腳本和文件；`vendor-modules` 從公開原始碼重建原廠模組，精簡版 kernel 需要用到（見「精簡版」）。
 
 ## 開始之前
@@ -26,8 +26,8 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0 and 1.1.1, A
 | 路徑 | 內容 |
 |---|---|
 | `UPSTREAM` | 上游的 URL、分支、commit、版本、KMI generation、`LOCALVERSION`，以及內建 KernelSU 的版本 |
-| `patches/` | 套用在上游 commit 上的補丁（`git format-patch` 格式；0004 是選用的 KernelSU 掛勾，見「內建 KernelSU」） |
-| `config/m21.config` | 完整的 kernel config：原廠 config，加上 `CONFIG_I2C_GPIO=y`，並關閉 `MODULE_SIG` 與 `TRIM_UNUSED_KSYMS` |
+| `patches/` | 套用在上游 commit 上的補丁（`git format-patch` 格式；各補丁的內容見指南第 5 節；0004 是選用的 KernelSU 掛勾，見「內建 KernelSU」） |
+| `config/m21.config` | 完整的 kernel config：原廠 config，加上 `CONFIG_I2C_GPIO=y`、`CONFIG_NTFS_FS=y`（唯讀）與 `CONFIG_QUECTEL_DEVINFO=y`，並關閉 `MODULE_SIG` 與 `TRIM_UNUSED_KSYMS` |
 | `config/m21-slim.fragment` | 選用的精簡版設定，套在 `m21.config` 上（見「精簡版」） |
 | `kmi/vmlinux.symvers` | KMI 參考檔：每次建置都和它比對，CRC 與命名空間都不能改變 |
 | `kmi/vmlinux-slim.symvers` | 精簡版的 KMI 參考檔 |
@@ -40,6 +40,7 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0 and 1.1.1, A
 | `scripts/check-upstream.sh` | 檢查 ACK 和 KernelSU 有沒有比 `UPSTREAM` 更新的版本（`.github/workflows/upstream-check.yml` 每週執行） |
 | `scripts/update-upstream.sh` | 把補丁搬到新的上游 tag 或 commit 上，並更新 `UPSTREAM`、`patches/` 和 config |
 | `ksu-modules/m21-deep-idle/` | 選用的 KernelSU 模組：重新開啟原廠關掉的 CPU 深度省電（見「CPU 深度省電」） |
+| `ksu-modules/m21-uac-fix/` | 選用的 KernelSU 模組：修正切到 USB DAC 模式後電腦認不到 M21 的問題（見「USB DAC 模式」） |
 
 ## 需求
 
@@ -83,7 +84,8 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 - **一般版，搭配原廠模組**：暫啟與寫入後都能正常開機，載入的模組數和原廠相同（310 個）；觸控、按鍵、耳機輸出、音量、USB adb、充電、Wi-Fi、藍牙與 DSD 播放正常。開機時有 6 個 WARNING，都來自原廠模組；換上 `vendor-modules` 分支修正過的重建模組後為 0 個。
 - **精簡版（含內建 KernelSU），搭配重建模組**：310 個模組載入，開機 WARNING 0 個，上述功能正常，KernelSU 可以取得 root。
 - **FW 1.1.1**：原廠模組對本 kernel 的離線驗證通過，還沒有實機測試。
-- **還沒驗證**：長時間的休眠喚醒與播放；M21 當 USB DAC 接電腦（原廠 kernel 在這部分有 FiiO 自己的修改，本 kernel 沒有，見指南 2.4 節）；SELinux 為 enforcing 的裝置。
+- **補丁 0005–0011**（USB DAC 模式、705.6/768 kHz 取樣率、USBHOST 事件、xhci 移除時的輪詢、eMMC 與 microSD 時序、外接 USB DAC 的重新綁定、Quectel 資訊）：四種組合都建置成功並通過 KMI 比對，還沒有實機測試。
+- **還沒驗證**：長時間的休眠喚醒與播放；M21 當 USB DAC 接電腦時能否出聲（見「USB DAC 模式」）；SELinux 為 enforcing 的裝置。
 
 ## 跟進上游
 
@@ -168,6 +170,20 @@ adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-deep-idle.zip
 也可以在 KernelSU Manager 的「模組」頁安裝同一個 zip。要恢復原廠設定，就在 Manager 停用或移除模組，再重開機。
 
 實測（播放 DSD，關螢幕，拔掉 USB，每段 3 分 40 秒，依序為開／關／開）：平均電流 328.7 mA／340.0 mA／325.5 mA，開啟後約少 13 mA（約 4%）；大部分耗電來自 DAC 與耳機放大器，所以省得不多。開啟後試聽 DSD 與高取樣率 PCM，沒有雜音或斷續；重開機後模組自動套用，CPU 正常進入 C3。休眠喚醒、藍牙與 USB DAC 輸出還沒做長時間測試。
+
+## USB DAC 模式（KernelSU 模組）
+
+在 M21 上切到 USB DAC 模式時，原廠的 `/vendor/etc/init/hw/init.fiio.usb.rc` 會停掉 adbd，刪掉 USB gadget 設定裡名為 `f1`～`f9` 的連結，加入 UAC2，再重新啟用 USB。但 Android 的 USB gadget HAL 建立的連結叫 `function0`、`function1`（MTP 和 adb），沒有被刪掉。重新啟用時要連同已經停掉的 adb 一起綁定，所以失敗（dmesg：`failed to start g1: -19`），電腦看不到 M21，畫面停在「等待連接」。
+
+`ksu-modules/m21-uac-fix/` 的 `service.sh` 每 2 秒檢查一次：`sys.usb.config` 變成 `uac2` 而 USB 沒有啟用時，刪掉殘留的 `function*` 連結並重新啟用 USB，每次切換只處理一次，並寫一行系統 log（標籤 `m21_uac_fix`）。安裝方式和「CPU 深度省電」相同：
+
+```bash
+(cd ksu-modules/m21-uac-fix && zip -q /tmp/m21-uac-fix.zip module.prop service.sh)
+adb push /tmp/m21-uac-fix.zip /data/local/tmp/
+adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-uac-fix.zip'   # 重開機後生效
+```
+
+實測：裝了模組後 Windows 能辨識 M21 的 USB 音訊裝置。要出聲還需要 FiiO 的 USB 音訊驅動修改，由補丁 0005 補回（見指南 2.5 節），還沒有實機確認。切回一般模式後 adb 不會自己恢復，要在開發人員選項關掉再打開 USB 偵錯。
 
 ## 授權
 
