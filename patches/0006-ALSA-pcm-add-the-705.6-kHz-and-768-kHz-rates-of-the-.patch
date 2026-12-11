@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 23:33:07 +0800
+Subject: [PATCH] ALSA: pcm: add the 705.6 kHz and 768 kHz rates of the FiiO
+ M21
+
+The FiiO M21 stock kernel (5.15.41-android13-8) defines two more PCM rate
+bits, SNDRV_PCM_RATE_705600 (bit 15) and SNDRV_PCM_RATE_768000 (bit 16),
+and adds both rates to the known-rates table: its snd_pcm_rate_to_rate_bit()
+maps 705600 to bit 15 and 768000 to bit 16. Its vendor audio modules are
+built against these definitions, and its USB DAC function reports both
+rates, so without them a stream at either rate has no rate bit.
+
+Add the two bits, SNDRV_PCM_RATE_8000_768000 and the two table entries.
+Only macros and a static table change; no exported type does.
+---
+ include/sound/pcm.h     | 5 +++++
+ sound/core/pcm_native.c | 3 ++-
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/include/sound/pcm.h b/include/sound/pcm.h
+index 7ec7e56de..acf34a311 100644
+--- a/include/sound/pcm.h
++++ b/include/sound/pcm.h
+@@ -123,6 +123,8 @@ struct snd_pcm_ops {
+ #define SNDRV_PCM_RATE_192000		(1U<<12)	/* 192000Hz */
+ #define SNDRV_PCM_RATE_352800		(1U<<13)	/* 352800Hz */
+ #define SNDRV_PCM_RATE_384000		(1U<<14)	/* 384000Hz */
++#define SNDRV_PCM_RATE_705600		(1U<<15)	/* 705600Hz */
++#define SNDRV_PCM_RATE_768000		(1U<<16)	/* 768000Hz */
+ 
+ #define SNDRV_PCM_RATE_CONTINUOUS	(1U<<30)	/* continuous range */
+ #define SNDRV_PCM_RATE_KNOT		(1U<<31)	/* supports more non-continuos rates */
+@@ -138,6 +140,9 @@ struct snd_pcm_ops {
+ #define SNDRV_PCM_RATE_8000_384000	(SNDRV_PCM_RATE_8000_192000|\
+ 					 SNDRV_PCM_RATE_352800|\
+ 					 SNDRV_PCM_RATE_384000)
++#define SNDRV_PCM_RATE_8000_768000	(SNDRV_PCM_RATE_8000_384000|\
++					 SNDRV_PCM_RATE_705600|\
++					 SNDRV_PCM_RATE_768000)
+ #define _SNDRV_PCM_FMTBIT(fmt)		(1ULL << (__force int)SNDRV_PCM_FORMAT_##fmt)
+ #define SNDRV_PCM_FMTBIT_S8		_SNDRV_PCM_FMTBIT(S8)
+ #define SNDRV_PCM_FMTBIT_U8		_SNDRV_PCM_FMTBIT(U8)
+diff --git a/sound/core/pcm_native.c b/sound/core/pcm_native.c
+index 457a20a2c..b6ad3ace8 100644
+--- a/sound/core/pcm_native.c
++++ b/sound/core/pcm_native.c
+@@ -2488,7 +2488,8 @@ static int snd_pcm_hw_rule_sample_bits(struct snd_pcm_hw_params *params,
+ 
+ static const unsigned int rates[] = {
+ 	5512, 8000, 11025, 16000, 22050, 32000, 44100,
+-	48000, 64000, 88200, 96000, 176400, 192000, 352800, 384000
++	48000, 64000, 88200, 96000, 176400, 192000, 352800, 384000,
++	705600, 768000
+ };
+ 
+ const struct snd_pcm_hw_constraint_list snd_pcm_known_rates = {
+-- 
+2.52.0
+

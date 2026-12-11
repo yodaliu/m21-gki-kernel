@@ -1,0 +1,317 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 23:41:05 +0800
+Subject: [PATCH] usb: core: devio: rebind USB audio interfaces taken through
+ usbfs on close
+
+The FiiO M21 stock kernel lets USB audio player apps take an external
+USB DAC away from snd-usb-audio through usbfs (USBDEVFS_DISCONNECT or
+USBDEVFS_DISCONNECT_CLAIM), and gives the audio control interface back
+to snd-usb-audio when the app closes the device without reconnecting
+it. Without this, Android keeps the external DAC unbound until it is
+plugged in again.
+
+Restore that behaviour as recovered from the stock 1.1.1 kernel:
+
+- usbfs_track_audio_disconnect() records audio control interfaces that
+  usbfs disconnects from snd-usb-audio, per opener and per active
+  configuration.
+- usbdev_release() rebinds them with device_attach() when the device is
+  still in the same configuration. If another opener still holds an
+  audio interface of the device, the pending rebinds are handed over to
+  that opener instead.
+- USBDEVFS_CONNECT clears the pending bit when the app reconnects the
+  interface itself.
+- usbcore.usbfs_audio_rebind (default on, mode 0644) turns it off.
+- The "usbfs-life:" log lines of the stock kernel are kept, so logs of
+  both kernels can be compared.
+
+Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/usb/core/devio.c | 163 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 161 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/core/devio.c b/drivers/usb/core/devio.c
+index 92710f271..a31958af5 100644
+--- a/drivers/usb/core/devio.c
++++ b/drivers/usb/core/devio.c
+@@ -31,6 +31,7 @@
+ #include <linux/string.h>
+ #include <linux/usb.h>
+ #include <linux/usbdevice_fs.h>
++#include <linux/usb/audio.h>
+ #include <linux/usb/hcd.h>	/* for usbcore internals */
+ #include <linux/usb/quirks.h>
+ #include <linux/cdev.h>
+@@ -62,6 +63,8 @@ struct usb_dev_state {
+ 	struct list_head list;      /* state list */
+ 	struct usb_device *dev;
+ 	struct file *file;
++	u64 lifecycle_id;           /* FiiO M21: id used in usbfs-life logs */
++	pid_t opener_tgid;
+ 	spinlock_t lock;            /* protects the async urb lists */
+ 	struct list_head async_pending;
+ 	struct list_head async_completed;
+@@ -73,6 +76,9 @@ struct usb_dev_state {
+ 	const struct cred *cred;
+ 	sigval_t disccontext;
+ 	unsigned long ifclaimed;
++	/* FiiO M21: audio interfaces to rebind to their kernel driver */
++	unsigned long audio_rebind_mask;
++	struct usb_host_config *audio_rebind_config;
+ 	u32 disabled_bulk_eps;
+ 	unsigned long interface_allowed_mask;
+ 	int not_yet_resumed;
+@@ -136,6 +142,19 @@ module_param(usbfs_memory_mb, uint, 0644);
+ MODULE_PARM_DESC(usbfs_memory_mb,
+ 		"maximum MB allowed for usbfs buffers (0 = no limit)");
+ 
++/*
++ * FiiO M21: when a usbfs user (e.g. a USB audio player app) disconnected
++ * snd-usb-audio from an audio streaming interface and then closes the
++ * device without reconnecting it, hand the interface back to its kernel
++ * driver so that Android audio keeps working.
++ */
++static bool usbfs_audio_rebind = true;
++module_param(usbfs_audio_rebind, bool, 0644);
++MODULE_PARM_DESC(usbfs_audio_rebind,
++		"rebind audio interfaces disconnected through usbfs on close");
++
++static atomic64_t usbfs_lifecycle_seq;
++
+ /* Hard limit, necessary to avoid arithmetic overflow */
+ #define USBFS_XFER_MAX         (UINT_MAX / 2 - 1000000)
+ 
+@@ -700,6 +719,129 @@ static int driver_probe(struct usb_interface *intf,
+ 	return -ENODEV;
+ }
+ 
++static void usbfs_log_lifecycle(struct usb_dev_state *ps, const char *event,
++				int ifnum, int ret)
++{
++	struct usb_device *dev = ps->dev;
++	const char *driver = "n/a";
++
++	if (ifnum >= 0) {
++		struct usb_interface *intf = usb_ifnum_to_if(dev, ifnum);
++
++		driver = (intf && intf->dev.driver) ? intf->dev.driver->name :
++						      "none";
++	}
++
++	dev_info(&dev->dev,
++		 "usbfs-life: id=%llu event=%s opener=%d/%d caller=%d/%d(%s) refs=%ld claimed=%#lx rebind=%#lx state=%u if=%d driver=%s ret=%d\n",
++		 ps->lifecycle_id, event, ps->opener_tgid, pid_nr(ps->disc_pid),
++		 current->tgid, current->pid, current->comm,
++		 atomic_long_read(&ps->file->f_count), READ_ONCE(ps->ifclaimed),
++		 READ_ONCE(ps->audio_rebind_mask), READ_ONCE(dev->state),
++		 ifnum, driver, ret);
++}
++
++/* Remember an audio control interface that usbfs takes from snd-usb-audio */
++static void usbfs_track_audio_disconnect(struct usb_dev_state *ps,
++					 struct usb_interface *intf)
++{
++	struct usb_interface_descriptor *desc = &intf->altsetting->desc;
++	unsigned int ifnum = desc->bInterfaceNumber;
++
++	if (desc->bInterfaceClass != USB_CLASS_AUDIO ||
++	    desc->bInterfaceSubClass != USB_SUBCLASS_AUDIOCONTROL ||
++	    !intf->dev.driver ||
++	    strcmp(intf->dev.driver->name, "snd-usb-audio") != 0 ||
++	    ifnum >= 8 * sizeof(ps->audio_rebind_mask))
++		return;
++
++	if (ps->audio_rebind_config != ps->dev->actconfig) {
++		ps->audio_rebind_mask = 0;
++		ps->audio_rebind_config = ps->dev->actconfig;
++	}
++	set_bit(ifnum, &ps->audio_rebind_mask);
++	usbfs_log_lifecycle(ps, "audio-rebind-track", ifnum, 0);
++}
++
++/* Called from usbdev_release() with the device locked */
++static void usbfs_audio_rebind_on_release(struct usb_dev_state *ps)
++{
++	struct usb_device *dev = ps->dev;
++	struct usb_host_config *config = dev->actconfig;
++	unsigned long mask = ps->audio_rebind_mask;
++	unsigned int ifnum;
++	int i, ret;
++
++	if (!mask)
++		return;
++	ps->audio_rebind_mask = 0;
++
++	if (!READ_ONCE(usbfs_audio_rebind)) {
++		usbfs_log_lifecycle(ps, "audio-rebind-disabled", -1, 0);
++		return;
++	}
++	if ((dev->state != USB_STATE_CONFIGURED &&
++	     dev->state != USB_STATE_SUSPENDED) ||
++	    !config || config != ps->audio_rebind_config) {
++		usbfs_log_lifecycle(ps, "audio-rebind-skip-config", -1, -ENODEV);
++		return;
++	}
++
++	/*
++	 * Another usbfs opener still holds an audio interface of this
++	 * device: hand the pending rebinds over to it, they are done when
++	 * that opener closes the device.
++	 */
++	for (i = 0; i < config->desc.bNumInterfaces; i++) {
++		struct usb_interface *intf = config->interface[i];
++		struct usb_dev_state *other;
++		unsigned int n;
++
++		if (!intf || intf->dev.driver != &usbfs_driver.drvwrap.driver ||
++		    intf->altsetting->desc.bInterfaceClass != USB_CLASS_AUDIO)
++			continue;
++
++		n = intf->altsetting->desc.bInterfaceNumber;
++		usbfs_log_lifecycle(ps, "audio-rebind-deferred", n, -EBUSY);
++		other = usb_get_intfdata(intf);
++		if (other && other != ps) {
++			if (other->audio_rebind_config != config)
++				other->audio_rebind_mask = 0;
++			other->audio_rebind_mask |= mask;
++			other->audio_rebind_config = config;
++			usbfs_log_lifecycle(other, "audio-rebind-inherit", n, 0);
++		}
++		return;
++	}
++
++	for (ifnum = 0; ifnum < 8 * sizeof(mask); ifnum++) {
++		struct usb_interface *intf;
++		struct usb_interface_descriptor *desc;
++
++		if (!test_bit(ifnum, &mask))
++			continue;
++		intf = usb_ifnum_to_if(dev, ifnum);
++		if (!intf)
++			continue;
++		desc = &intf->altsetting->desc;
++		if (desc->bInterfaceClass != USB_CLASS_AUDIO ||
++		    desc->bInterfaceSubClass != USB_SUBCLASS_AUDIOCONTROL)
++			continue;
++		if (intf->dev.driver) {
++			usbfs_log_lifecycle(ps, "audio-rebind-skip-bound",
++					    ifnum, 0);
++			continue;
++		}
++		usbfs_log_lifecycle(ps, "audio-rebind-begin", ifnum, 0);
++		ret = device_attach(&intf->dev);
++		usbfs_log_lifecycle(ps, "audio-rebind-end", ifnum, ret);
++		if (ret <= 0)
++			dev_warn(&dev->dev,
++				 "usbfs: id=%llu failed to restore audio interface %u: %d\n",
++				 ps->lifecycle_id, ifnum, ret);
++	}
++}
++
+ static void driver_disconnect(struct usb_interface *intf)
+ {
+ 	struct usb_dev_state *ps = usb_get_intfdata(intf);
+@@ -722,6 +864,7 @@ static void driver_disconnect(struct usb_interface *intf)
+ 
+ 	/* force async requests to complete */
+ 	destroy_async_on_interface(ps, ifnum);
++	usbfs_log_lifecycle(ps, "driver-disconnect", ifnum, 0);
+ }
+ 
+ /* We don't care about suspend/resume of claimed interfaces */
+@@ -795,6 +938,7 @@ static int claimintf(struct usb_dev_state *ps, unsigned int ifnum)
+ 	}
+ 	if (err == 0)
+ 		set_bit(ifnum, &ps->ifclaimed);
++	usbfs_log_lifecycle(ps, "claim-interface", ifnum, err);
+ 	return err;
+ }
+ 
+@@ -821,6 +965,7 @@ static int releaseintf(struct usb_dev_state *ps, unsigned int ifnum)
+ 		dev_set_uevent_suppress(&intf->dev, old_suppress);
+ 		err = 0;
+ 	}
++	usbfs_log_lifecycle(ps, "release-interface", ifnum, err);
+ 	return err;
+ }
+ 
+@@ -1047,6 +1192,8 @@ static int usbdev_open(struct inode *inode, struct file *file)
+ 
+ 	ps->dev = dev;
+ 	ps->file = file;
++	ps->lifecycle_id = atomic64_inc_return(&usbfs_lifecycle_seq);
++	ps->opener_tgid = current->tgid;
+ 	ps->interface_allowed_mask = 0xFFFFFFFF; /* 32 bits */
+ 	spin_lock_init(&ps->lock);
+ 	INIT_LIST_HEAD(&ps->list);
+@@ -1062,6 +1209,7 @@ static int usbdev_open(struct inode *inode, struct file *file)
+ 	/* Can't race with resume; the device is already active */
+ 	list_add_tail(&ps->list, &dev->filelist);
+ 	file->private_data = ps;
++	usbfs_log_lifecycle(ps, "open", -1, 0);
+ 	usb_unlock_device(dev);
+ 	snoop(&dev->dev, "opened by process %d: %s\n", task_pid_nr(current),
+ 			current->comm);
+@@ -1079,6 +1227,7 @@ static int usbdev_release(struct inode *inode, struct file *file)
+ {
+ 	struct usb_dev_state *ps = file->private_data;
+ 	struct usb_device *dev = ps->dev;
++	u64 id = ps->lifecycle_id;
+ 	unsigned int ifnum;
+ 	struct async *as;
+ 
+@@ -1096,6 +1245,8 @@ static int usbdev_release(struct inode *inode, struct file *file)
+ 			releaseintf(ps, ifnum);
+ 	}
+ 	destroy_all_async(ps);
++	usbfs_log_lifecycle(ps, "release-async", -1, 0);
++	usbfs_audio_rebind_on_release(ps);
+ 	if (!ps->suspend_allowed)
+ 		usb_autosuspend_device(dev);
+ 	usb_unlock_device(dev);
+@@ -1110,6 +1261,7 @@ static int usbdev_release(struct inode *inode, struct file *file)
+ 	usb_put_dev(dev);
+ 
+ 	kfree(ps);
++	pr_info("usbfs-life: id=%llu event=release-done\n", id);
+ 	return 0;
+ }
+ 
+@@ -2343,6 +2495,7 @@ static int proc_ioctl(struct usb_dev_state *ps, struct usbdevfs_ioctl *ctl)
+ 		if (intf->dev.driver) {
+ 			driver = to_usb_driver(intf->dev.driver);
+ 			dev_dbg(&intf->dev, "disconnect by usbfs\n");
++			usbfs_track_audio_disconnect(ps, intf);
+ 			usb_driver_release_interface(driver, intf);
+ 		} else
+ 			retval = -ENODATA;
+@@ -2350,10 +2503,14 @@ static int proc_ioctl(struct usb_dev_state *ps, struct usbdevfs_ioctl *ctl)
+ 
+ 	/* let kernel drivers try to (re)bind to the interface */
+ 	case USBDEVFS_CONNECT:
+-		if (!intf->dev.driver)
++		if (!intf->dev.driver) {
+ 			retval = device_attach(&intf->dev);
+-		else
++			if (retval > 0 &&
++			    ctl->ifno < 8 * sizeof(ps->audio_rebind_mask))
++				clear_bit(ctl->ifno, &ps->audio_rebind_mask);
++		} else
+ 			retval = -EBUSY;
++		usbfs_log_lifecycle(ps, "connect-ioctl-end", ctl->ifno, retval);
+ 		break;
+ 
+ 	/* talk directly to the interface's driver */
+@@ -2475,6 +2632,8 @@ static int proc_disconnect_claim(struct usb_dev_state *ps, void __user *arg)
+ 			return -EBUSY;
+ 
+ 		dev_dbg(&intf->dev, "disconnect by usbfs\n");
++		usbfs_log_lifecycle(ps, "disconnect-claim", dc.interface, 0);
++		usbfs_track_audio_disconnect(ps, intf);
+ 		usb_driver_release_interface(driver, intf);
+ 	}
+ 
+-- 
+2.52.0
+

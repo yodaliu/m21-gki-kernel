@@ -1,0 +1,6 @@
+id=m21_uac_fix
+name=M21 USB DAC mode fix
+version=v1
+versionCode=1
+author=m21-gki-kernel
+description=Makes USB DAC (UAC2) mode work: removes the gadget-HAL function links (function0/1) that the vendor uac2 init script leaves behind, then binds the gadget again. Disable the module to go back.

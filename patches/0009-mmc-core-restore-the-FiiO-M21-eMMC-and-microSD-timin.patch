@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 23:35:39 +0800
+Subject: [PATCH] mmc: core: restore the FiiO M21 eMMC and microSD timing
+ changes
+
+The FiiO M21 stock kernel (5.15.41-android13-8) changes three things in
+the MMC core. Rebuilt from its disassembly:
+
+- __mmc_switch(): when CMD6 fails, poll the card until it is no longer
+  busy and send CMD6 again, up to two more times with MMC_CMD_RETRIES;
+- mmc_select_hs400(): wait 100 ms after hs400_prepare_ddr() and before
+  switching the card to the DDR bus width;
+- _mmc_detect_change(): the first card detection on host index 1 (the
+  microSD slot) is scheduled 2000 jiffies (8 s at HZ=250) later.
+
+Stock also changes several error messages, which is left out. Unlike
+stock, the busy polling during the retry gets retry_crc_err and
+MMC_BUSY_CMD6 in the right order; stock passes send_status as
+retry_crc_err and retry_crc_err as the busy command.
+---
+ drivers/mmc/core/core.c    | 11 +++++++++++
+ drivers/mmc/core/mmc.c     |  3 +++
+ drivers/mmc/core/mmc_ops.c | 24 ++++++++++++++++++++++--
+ 3 files changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/mmc/core/core.c b/drivers/mmc/core/core.c
+index 2deec8c58..7b561e3fc 100644
+--- a/drivers/mmc/core/core.c
++++ b/drivers/mmc/core/core.c
+@@ -1417,6 +1417,8 @@ void mmc_detach_bus(struct mmc_host *host)
+ 	host->bus_ops = NULL;
+ }
+ 
++static bool mmc_first_boot;
++
+ void _mmc_detect_change(struct mmc_host *host, unsigned long delay, bool cd_irq)
+ {
+ 	/*
+@@ -1428,6 +1430,15 @@ void _mmc_detect_change(struct mmc_host *host, unsigned long delay, bool cd_irq)
+ 		__pm_wakeup_event(host->ws, 5000);
+ 
+ 	host->detect_change = 1;
++
++	/*
++	 * FiiO M21: the first detection on mmc1 (the microSD slot) runs
++	 * 2000 jiffies (8 s at HZ=250) later.
++	 */
++	if (!mmc_first_boot && host->index == 1) {
++		delay = 2000;
++		mmc_first_boot = true;
++	}
+ 	mmc_schedule_delayed_work(&host->detect, delay);
+ }
+ 
+diff --git a/drivers/mmc/core/mmc.c b/drivers/mmc/core/mmc.c
+index 8fac3f336..8c48c2e5b 100644
+--- a/drivers/mmc/core/mmc.c
++++ b/drivers/mmc/core/mmc.c
+@@ -1202,6 +1202,9 @@ int mmc_select_hs400(struct mmc_card *card)
+ 	if (host->ops->hs400_prepare_ddr)
+ 		host->ops->hs400_prepare_ddr(host);
+ 
++	/* FiiO M21: give the card time before the DDR switch */
++	mmc_delay(100);
++
+ 	/* Switch card to DDR */
+ 	err = mmc_switch(card, EXT_CSD_CMD_SET_NORMAL,
+ 			 EXT_CSD_BUS_WIDTH,
+diff --git a/drivers/mmc/core/mmc_ops.c b/drivers/mmc/core/mmc_ops.c
+index ba028ecf5..97fe448fa 100644
+--- a/drivers/mmc/core/mmc_ops.c
++++ b/drivers/mmc/core/mmc_ops.c
+@@ -589,8 +589,28 @@ int __mmc_switch(struct mmc_card *card, u8 set, u8 index, u8 value,
+ 	use_r1b_resp = mmc_prepare_busy_cmd(host, &cmd, timeout_ms);
+ 
+ 	err = mmc_wait_for_cmd(host, &cmd, retries);
+-	if (err)
+-		goto out;
++	if (err) {
++		/*
++		 * FiiO M21: wait for the card to leave busy, then send the switch
++		 * again, twice at most.
++		 */
++		pr_err("%s: CMD6 failed, err=%d, timeout_ms=%d; retrying\n",
++		       mmc_hostname(host), err, timeout_ms);
++		mmc_poll_for_busy(card, timeout_ms, retry_crc_err, MMC_BUSY_CMD6);
++		err = mmc_wait_for_cmd(host, &cmd, MMC_CMD_RETRIES);
++		if (err) {
++			pr_err("%s: CMD6 retry 1 failed, err=%d\n",
++			       mmc_hostname(host), err);
++			mmc_poll_for_busy(card, timeout_ms, retry_crc_err,
++					  MMC_BUSY_CMD6);
++			err = mmc_wait_for_cmd(host, &cmd, MMC_CMD_RETRIES);
++			if (err) {
++				pr_err("%s: CMD6 retry 2 failed, err=%d\n",
++				       mmc_hostname(host), err);
++				goto out;
++			}
++		}
++	}
+ 
+ 	/*If SPI or used HW busy detection above, then we don't need to poll. */
+ 	if (((host->caps & MMC_CAP_WAIT_WHILE_BUSY) && use_r1b_resp) ||
+-- 
+2.52.0
+

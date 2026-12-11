@@ -1,0 +1,394 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 23:44:20 +0800
+Subject: [PATCH] misc: add the Quectel SoM device information driver of the
+ FiiO M21
+
+The FiiO M21 is built on a Quectel SoM. Its stock kernel has a built-in
+quectel_devinfo driver that creates read-only files in /proc:
+
+  quec_emmc_ext_csd    EXT_CSD hex dump of mmc0
+  quec_emmc_size       eMMC size in MiB ("%uM")
+  quec_emmc_eol        PRE_EOL_INFO ("emmc_eol[%04d]")
+  quec_emmc_life       DEVICE_LIFE_TIME_EST_A/B ("emmc_life_time[%04x%04x]")
+  quec_emmc_health     vendor health report, EXT_CSD bytes 270-301
+  quec_emcp_info       "<eMMC name>,<eMMC size>G,<RAM size>"
+  quec_pmu_info        "PM6225,PM8008"
+  quec_ufs_*           UFS descriptors (the M21 has eMMC, so these
+                       only report read errors)
+
+Restore it as recovered from the stock 1.1.1 kernel, with the same file
+names, modes and output formats. Like the stock driver it reads the
+EXT_CSD from debugfs, so the eMMC entries are empty when debugfs is not
+mounted at /sys/kernel/debug.
+
+Differences from the stock driver:
+- buffers are zeroed and NUL terminated, and read errors are handled;
+- the RAM size comes from si_meminfo() instead of parsing /proc/meminfo;
+- the per-character debug messages are dropped.
+
+Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/misc/Kconfig           |  11 ++
+ drivers/misc/Makefile          |   1 +
+ drivers/misc/quectel_devinfo.c | 317 +++++++++++++++++++++++++++++++++
+ 3 files changed, 329 insertions(+)
+ create mode 100755 drivers/misc/quectel_devinfo.c
+
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index c0967589f..c89243368 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -490,6 +490,17 @@ config OPEN_DICE
+ 
+ 	  If unsure, say N.
+ 
++config QUECTEL_DEVINFO
++	bool "Quectel SoM device information in /proc"
++	depends on PROC_FS
++	help
++	  Create the read-only quec_* files in /proc that the Quectel SoM of
++	  the FiiO M21 provides in its stock kernel: eMMC size, EXT_CSD,
++	  life time, pre-EOL and health reports, eMMC/RAM summary, PMIC
++	  names and UFS descriptors.
++
++	  Say N unless you build a kernel for a device with this SoM.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index a109b9cb6..7b433c2e7 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -61,3 +61,4 @@ obj-$(CONFIG_HISI_HIKEY_USB)	+= hisi_hikey_usb.o
+ obj-$(CONFIG_HI6421V600_IRQ)	+= hi6421v600-irq.o
+ obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
+ obj-$(CONFIG_OPEN_DICE)		+= open-dice.o
++obj-$(CONFIG_QUECTEL_DEVINFO)	+= quectel_devinfo.o
+diff --git a/drivers/misc/quectel_devinfo.c b/drivers/misc/quectel_devinfo.c
+new file mode 100755
+index 000000000..86493ddfc
+--- /dev/null
++++ b/drivers/misc/quectel_devinfo.c
+@@ -0,0 +1,317 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Quectel SoM storage, memory and PMIC information in /proc
++ *
++ * The FiiO M21 is built on a Quectel SoM whose stock kernel creates
++ * read-only quec_* entries in /proc. This driver restores them as
++ * recovered from the stock 1.1.1 kernel, with the same file names and
++ * output formats.
++ *
++ * Like the stock driver it reads the information from other files:
++ * the eMMC EXT_CSD from debugfs (only available when debugfs is mounted
++ * at /sys/kernel/debug), the eMMC name and the UFS descriptors from
++ * sysfs, and the RAM size from the kernel.
++ */
++
++#include <linux/fs.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/log2.h>
++#include <linux/mm.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++
++#define EMMC_EXT_CSD	"/sys/kernel/debug/mmc0/mmc0:0001/ext_csd"
++#define EMMC_NAME	"/sys/class/mmc_host/mmc0/mmc0:0001/name"
++#define UFS_DIR		"/sys/devices/platform/soc/4804000.ufshc/"
++
++/* EXT_CSD is printed by debugfs as 512 bytes of "%02x" plus a newline */
++#define EXT_CSD_TEXT_SIZE	1026
++
++/* EXT_CSD byte offsets (JEDEC JESD84-B51) */
++#define EXT_CSD_SEC_CNT			212	/* 4 bytes, little endian */
++#define EXT_CSD_PRE_EOL_INFO		267
++#define EXT_CSD_DEVICE_LIFE_TIME_EST_A	268
++#define EXT_CSD_DEVICE_LIFE_TIME_EST_B	269
++#define EXT_CSD_VENDOR_HEALTH_REPORT	270	/* 32 bytes */
++
++/* Read a whole small file into a NUL terminated buffer */
++static ssize_t quec_read_file(const char *path, char *buf, size_t size)
++{
++	struct file *filp;
++	loff_t pos = 0;
++	ssize_t len;
++
++	buf[0] = '\0';
++	filp = filp_open(path, O_RDONLY | O_LARGEFILE, 0);
++	if (IS_ERR(filp)) {
++		pr_err("create file error\n");
++		return PTR_ERR(filp);
++	}
++	len = kernel_read(filp, buf, size - 1, &pos);
++	filp_close(filp, NULL);
++	pr_info("length = %zd", len);
++	if (len < 0)
++		return len;
++	buf[len] = '\0';
++	return len;
++}
++
++static u8 quec_hex_digit(char c)
++{
++	if (c >= '0' && c <= '9')
++		return c - '0';
++	if (c >= 'a' && c <= 'f')
++		return c - 'a' + 10;
++	if (c >= 'A' && c <= 'F')
++		return c - 'A' + 10;
++	return 0;
++}
++
++/* Byte @n of the EXT_CSD hex dump */
++static u8 quec_ext_csd_byte(const char *text, unsigned int n)
++{
++	return quec_hex_digit(text[2 * n]) << 4 | quec_hex_digit(text[2 * n + 1]);
++}
++
++/* The byte written as the last two hex digits before the trailing newline */
++static u8 quec_last_hex_byte(const char *text)
++{
++	size_t len = strlen(text);
++
++	if (len < 3)
++		return 0;
++	return quec_hex_digit(text[len - 3]) << 4 |
++	       quec_hex_digit(text[len - 2]);
++}
++
++static char *quec_read_ext_csd(void)
++{
++	char *text = kzalloc(EXT_CSD_TEXT_SIZE + 1, GFP_KERNEL);
++
++	if (!text)
++		return NULL;
++	if (quec_read_file(EMMC_EXT_CSD, text, EXT_CSD_TEXT_SIZE + 1) <
++	    2 * (EXT_CSD_VENDOR_HEALTH_REPORT + 32)) {
++		kfree(text);
++		return NULL;
++	}
++	return text;
++}
++
++static u32 quec_get_emmc_size_mb(void)
++{
++	char *text = quec_read_ext_csd();
++	u32 sectors = 0;
++	int i;
++
++	if (!text)
++		return 0;
++	for (i = 3; i >= 0; i--)
++		sectors = sectors << 8 |
++			  quec_ext_csd_byte(text, EXT_CSD_SEC_CNT + i);
++	kfree(text);
++	return sectors >> 11;	/* 512-byte sectors to MiB */
++}
++
++static int quec_emmc_ext_csd_proc_show(struct seq_file *m, void *v)
++{
++	char *text = kzalloc(EXT_CSD_TEXT_SIZE + 1, GFP_KERNEL);
++
++	if (!text)
++		return -ENOMEM;
++	quec_read_file(EMMC_EXT_CSD, text, EXT_CSD_TEXT_SIZE + 1);
++	seq_printf(m, "%s", text);
++	kfree(text);
++	return 0;
++}
++
++static int quec_emmc_size_proc_show(struct seq_file *m, void *v)
++{
++	seq_printf(m, "%uM\n", quec_get_emmc_size_mb());
++	return 0;
++}
++
++static int quec_emmc_eol_proc_show(struct seq_file *m, void *v)
++{
++	char *text = quec_read_ext_csd();
++
++	if (!text)
++		return 0;
++	seq_printf(m, "emmc_eol[%04d]\n",
++		   quec_ext_csd_byte(text, EXT_CSD_PRE_EOL_INFO));
++	kfree(text);
++	return 0;
++}
++
++static int quec_emmc_life_proc_show(struct seq_file *m, void *v)
++{
++	char *text = quec_read_ext_csd();
++
++	if (!text)
++		return 0;
++	seq_printf(m, "emmc_life_time[%04x%04x]\n",
++		   quec_ext_csd_byte(text, EXT_CSD_DEVICE_LIFE_TIME_EST_A),
++		   quec_ext_csd_byte(text, EXT_CSD_DEVICE_LIFE_TIME_EST_B));
++	kfree(text);
++	return 0;
++}
++
++static int quec_emmc_health_proc_show(struct seq_file *m, void *v)
++{
++	char *text = quec_read_ext_csd();
++	int i;
++
++	if (!text)
++		return 0;
++	seq_puts(m, "mmc_health_factory[");
++	for (i = 0; i < 16; i++)
++		seq_printf(m, "%2x", quec_ext_csd_byte(text,
++				EXT_CSD_VENDOR_HEALTH_REPORT + i));
++	seq_puts(m, "]\n");
++	seq_puts(m, "mmc_health_runtime[");
++	for (i = 16; i < 32; i++)
++		seq_printf(m, "%02x", quec_ext_csd_byte(text,
++				EXT_CSD_VENDOR_HEALTH_REPORT + i));
++	seq_puts(m, "]\n");
++	kfree(text);
++	return 0;
++}
++
++/* "<eMMC name>,<eMMC size>G,<RAM size>" */
++static int quec_emcp_info_proc_show(struct seq_file *m, void *v)
++{
++	struct sysinfo si;
++	unsigned long ram_mb;
++	char name[33];
++	u32 rom_gb;
++
++	si_meminfo(&si);
++	ram_mb = si.totalram >> (20 - PAGE_SHIFT);
++
++	quec_read_file(EMMC_NAME, name, sizeof(name));
++	strreplace(name, '\n', '\0');
++
++	rom_gb = quec_get_emmc_size_mb() >> 10;
++	rom_gb = rom_gb <= 4 ? 4 : roundup_pow_of_two(rom_gb);
++
++	if (ram_mb <= 512)
++		seq_printf(m, "%s,%uG,512M\n", name, rom_gb);
++	else
++		seq_printf(m, "%s,%uG,%luG\n", name, rom_gb, (ram_mb >> 10) + 1);
++	return 0;
++}
++
++static int quec_pmu_info_proc_show(struct seq_file *m, void *v)
++{
++	seq_printf(m, "%s,%s\n", "PM6225", "PM8008");
++	return 0;
++}
++
++static int quec_ufs_show_file(struct seq_file *m, const char *path,
++			      const char *fmt)
++{
++	char *text = kzalloc(1026, GFP_KERNEL);
++
++	if (!text)
++		return -ENOMEM;
++	quec_read_file(path, text, 1026);
++	seq_printf(m, fmt, text);
++	kfree(text);
++	return 0;
++}
++
++static int quec_ufs_model_proc_show(struct seq_file *m, void *v)
++{
++	return quec_ufs_show_file(m, UFS_DIR "string_descriptors/product_name",
++				  "%s");
++}
++
++static int quec_ufs_name_proc_show(struct seq_file *m, void *v)
++{
++	return quec_ufs_show_file(m,
++			UFS_DIR "string_descriptors/manufacturer_name",
++			"Manufacturer Name:%s ");
++}
++
++static int quec_ufs_size_proc_show(struct seq_file *m, void *v)
++{
++	char *text = kzalloc(1026, GFP_KERNEL);
++	unsigned long long capacity = 0;
++
++	if (!text)
++		return -ENOMEM;
++	quec_read_file(UFS_DIR "geometry_descriptor/raw_device_capacity",
++		       text, 1026);
++	strreplace(text, '\n', '\0');
++	if (kstrtoull(text, 16, &capacity))
++		capacity = 0;
++	/* lower 32 bits of the capacity in 512-byte units, in MiB */
++	seq_printf(m, "%ldMB\n", (long)((u32)capacity >> 11));
++	kfree(text);
++	return 0;
++}
++
++static int quec_ufs_life_proc_show(struct seq_file *m, void *v)
++{
++	char *a = kzalloc(1026, GFP_KERNEL);
++	char *b = kzalloc(1026, GFP_KERNEL);
++
++	if (!a || !b) {
++		kfree(a);
++		kfree(b);
++		return -ENOMEM;
++	}
++	quec_read_file(UFS_DIR "health_descriptor/life_time_estimation_a",
++		       a, 1026);
++	quec_read_file(UFS_DIR "health_descriptor/life_time_estimation_b",
++		       b, 1026);
++	seq_printf(m, "ufs_life_time[%04x%04x]\n",
++		   quec_last_hex_byte(a), quec_last_hex_byte(b));
++	kfree(a);
++	kfree(b);
++	return 0;
++}
++
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_emmc_ext_csd_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_emmc_size_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_emmc_eol_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_emmc_life_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_emmc_health_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_emcp_info_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_pmu_info_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_ufs_model_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_ufs_size_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_ufs_life_proc);
++DEFINE_PROC_SHOW_ATTRIBUTE(quec_ufs_name_proc);
++
++static const struct {
++	const char *name;
++	const struct proc_ops *ops;
++} quec_entries[] = {
++	{ "quec_emmc_ext_csd",	 &quec_emmc_ext_csd_proc_proc_ops },
++	{ "quec_emmc_size",	 &quec_emmc_size_proc_proc_ops },
++	{ "quec_emmc_eol",	 &quec_emmc_eol_proc_proc_ops },
++	{ "quec_emmc_life",	 &quec_emmc_life_proc_proc_ops },
++	{ "quec_emmc_health",	 &quec_emmc_health_proc_proc_ops },
++	{ "quec_emcp_info",	 &quec_emcp_info_proc_proc_ops },
++	{ "quec_pmu_info",	 &quec_pmu_info_proc_proc_ops },
++	{ "quec_ufs_model_info", &quec_ufs_model_proc_proc_ops },
++	{ "quec_ufs_size",	 &quec_ufs_size_proc_proc_ops },
++	{ "quec_ufs_life",	 &quec_ufs_life_proc_proc_ops },
++	{ "quec_ufs_name",	 &quec_ufs_name_proc_proc_ops },
++};
++
++static int __init quec_devinfo_init(void)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(quec_entries); i++)
++		proc_create(quec_entries[i].name, 0444, NULL,
++			    quec_entries[i].ops);
++	pr_info("quec_devinfo init success!\n");
++	return 0;
++}
++device_initcall(quec_devinfo_init);
+-- 
+2.52.0
+

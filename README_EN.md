@@ -8,7 +8,7 @@ The M21 is FiiO's Android portable music player (Snapdragon 680 / SM6225, Androi
 
 - **GKI**: the kernel of an Android 13 device has two parts: the generic kernel image (boot partition) and the vendor's driver modules (the `.ko` files in the vendor_boot, vendor_dlkm and system_dlkm partitions). As long as the interface the kernel offers to modules stays the same, only the boot partition needs replacing and the stock modules still load.
 - **KMI and CRCs**: the symbol interface the kernel offers to modules is called the KMI. Every exported symbol carries a CRC computed from its types; a module compares them when it loads and refuses to load on a mismatch. Every build of this project is compared against the reference in `kmi/` to make sure no CRC changes.
-- **Stock kernel**: FiiO's kernel is ACK 5.15.41 plus FiiO's changes, and its source is not public. This project uses a newer public ACK instead, restores the M21 behaviour that is required (such as key handling) with patches, and enables the `i2c-gpio` driver, which the stock kernel builds in although its config does not show it. Sections 2 and 8 of the guide explain why.
+- **Stock kernel**: FiiO's kernel is ACK 5.15.41 plus FiiO's changes, and its source is not public. This project uses a newer public ACK instead, restores FiiO's changes to the kernel itself with patches (keys, USB DAC mode, external USB DACs and more; Section 2.5 of the guide lists them), and enables the drivers that the stock kernel builds in although its config does not show them (`i2c-gpio`, NTFS). Sections 2 and 8 of the guide explain why.
 - **Branches**: `main` holds the kernel, scripts and documentation; `vendor-modules` rebuilds the stock modules from public sources, which the slim kernel needs (see "Slim variant").
 
 ## Before you start
@@ -26,8 +26,8 @@ The M21 is FiiO's Android portable music player (Snapdragon 680 / SM6225, Androi
 | Path | Description |
 |---|---|
 | `UPSTREAM` | Upstream URL, branch, commit, version, KMI generation, `LOCALVERSION`, and the built-in KernelSU version |
-| `patches/` | Patches applied to the upstream commit (`git format-patch` format; 0004 is the optional KernelSU hook, see "Built-in KernelSU") |
-| `config/m21.config` | Complete kernel config: the stock config with `CONFIG_I2C_GPIO=y` added and `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled |
+| `patches/` | Patches applied to the upstream commit (`git format-patch` format; Section 5 of the guide describes each one; 0004 is the optional KernelSU hook, see "Built-in KernelSU") |
+| `config/m21.config` | Complete kernel config: the stock config with `CONFIG_I2C_GPIO=y`, `CONFIG_NTFS_FS=y` (read-only) and `CONFIG_QUECTEL_DEVINFO=y` added and `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled |
 | `config/m21-slim.fragment` | Optional slim settings applied on top of `m21.config` (see "Slim variant") |
 | `kmi/vmlinux.symvers` | KMI reference: every build is compared against it; neither CRCs nor namespaces may change |
 | `kmi/vmlinux-slim.symvers` | KMI reference for the slim variant |
@@ -41,6 +41,7 @@ The M21 is FiiO's Android portable music player (Snapdragon 680 / SM6225, Androi
 | `scripts/update-upstream.sh` | Rebases the patches onto a new upstream tag or commit and updates `UPSTREAM`, `patches/`, and the config |
 | `vendor/`, `scripts/{fetch,build,compare}-vendor-*`, `scripts/mkimg.sh` | Rebuilds the Qualcomm vendor modules (msm-kernel in-tree + techpacks) from public CodeLinaro sources and compares them with stock: 266 of 275 are identical; all 36 FiiO/Quectel private modules are also reconstructed from the stock binaries (see [vendor/README_EN.md](vendor/README_EN.md)) |
 | `ksu-modules/m21-deep-idle/` | Optional KernelSU module: turns CPU deep idle, which the stock firmware disables, back on (see "CPU deep idle") |
+| `ksu-modules/m21-uac-fix/` | Optional KernelSU module: fixes the computer not detecting the M21 in USB DAC mode (see "USB DAC mode") |
 
 ## Requirements
 
@@ -84,7 +85,8 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 - **Regular kernel with the stock modules**: boots both when booted temporarily and after flashing, and loads as many modules as stock (310). Touch, keys, headphone output, volume, USB adb, charging, Wi-Fi, Bluetooth and DSD playback work. There are 6 boot WARNINGs, all from stock modules; with the fixed rebuilt modules of the `vendor-modules` branch there are none.
 - **Slim kernel (with built-in KernelSU) with the rebuilt modules**: 310 modules load, 0 boot WARNINGs, the functions above work, and KernelSU gives root.
 - **FW 1.1.1**: the offline verification of its stock modules against this kernel passes; not yet tested on a device.
-- **Not yet verified**: long suspend/resume and playback runs; the M21 as a USB DAC for a computer (the stock kernel has FiiO changes there that this kernel lacks, see Section 2.4 of the guide); devices with SELinux enforcing.
+- **Patches 0005–0011** (USB DAC mode, 705.6/768 kHz rates, USBHOST uevent, xhci polling on removal, eMMC and microSD timing, rebinding external USB DACs, Quectel information): all four combinations build and pass the KMI check; not yet tested on a device.
+- **Not yet verified**: long suspend/resume and playback runs; whether the M21 plays sound as a USB DAC for a computer (see "USB DAC mode"); devices with SELinux enforcing.
 
 ## Tracking Upstream
 
@@ -169,6 +171,20 @@ adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-deep-idle.zip
 The same zip can also be installed from the Modules page of KernelSU Manager. To go back to the stock setting, disable or remove the module in the Manager and reboot.
 
 Measured (DSD playback, screen off, USB unplugged, 3 min 40 s per phase, on/off/on): average current 328.7 mA / 340.0 mA / 325.5 mA, about 13 mA (about 4%) less with deep idle on. Most of the power goes to the DAC and headphone amplifier, so the saving is small. With deep idle on, DSD and high-rate PCM played without noise or dropouts; after a reboot the module applied itself and the CPUs entered C3. Suspend and resume, Bluetooth and USB DAC output have not had a long test yet.
+
+## USB DAC mode (KernelSU module)
+
+When the M21 switches to USB DAC mode, the stock `/vendor/etc/init/hw/init.fiio.usb.rc` stops adbd, removes the USB gadget links named `f1` to `f9`, adds UAC2 and enables USB again. The Android USB gadget HAL names its links `function0` and `function1` (MTP and adb), so those stay. Enabling the gadget then has to bind the adb function that was just stopped, which fails (dmesg: `failed to start g1: -19`): the computer sees no device and the M21 keeps showing "waiting for connection".
+
+`service.sh` in `ksu-modules/m21-uac-fix/` checks every 2 seconds: when `sys.usb.config` is `uac2` and USB is not enabled, it removes the leftover `function*` links and enables USB again, once per switch, and writes one system log line (tag `m21_uac_fix`). Install it like the deep idle module:
+
+```bash
+(cd ksu-modules/m21-uac-fix && zip -q /tmp/m21-uac-fix.zip module.prop service.sh)
+adb push /tmp/m21-uac-fix.zip /data/local/tmp/
+adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-uac-fix.zip'   # takes effect after a reboot
+```
+
+Tested: with the module installed, Windows detects the M21 USB audio device. Sound also needs FiiO's changes to the USB audio gadget, which patch 0005 restores (see Section 2.5 of the guide); that has not been confirmed on a device yet. After switching back to normal mode adb does not come back by itself: turn USB debugging off and on again in the developer options.
 
 ## License
 

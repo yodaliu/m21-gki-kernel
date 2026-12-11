@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.5" <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 23:34:09 +0800
+Subject: [PATCH] usb: core: hcd: send the FiiO M21 USBHOST uevent
+
+The FiiO M21 stock kernel (5.15.41-android13-8) sends a change uevent on
+the host controller device when a USB host controller is added and when
+it is removed, with KERNELEVENT=change and USBHOST=OnLine or
+USBHOST=OffLine. The vendor audio HAL (audio.primary.bengal.so) has
+USBHOST handling for USB audio. Rebuilt from the stock kernel's
+disassembly: usb_add_hcd() sends OnLine once the root hub is registered,
+usb_remove_hcd() sends OffLine at its end.
+---
+ drivers/usb/core/hcd.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/drivers/usb/core/hcd.c b/drivers/usb/core/hcd.c
+index f218e72e5..b20806603 100644
+--- a/drivers/usb/core/hcd.c
++++ b/drivers/usb/core/hcd.c
+@@ -2811,6 +2811,19 @@ static void usb_stop_hcd(struct usb_hcd *hcd)
+ 	del_timer_sync(&hcd->rh_timer);
+ }
+ 
++/*
++ * FiiO M21: tell userspace that a USB host controller came up or went away.
++ * The vendor audio HAL uses it to follow USB DAC hot plug.
++ */
++static void usb_host_online_or_offline(struct device *dev, bool online)
++{
++	char event[20] = { 0 };
++	char *envp[] = { "KERNELEVENT=change", event, NULL };
++
++	sprintf(event, "USBHOST=%s", online ? "OnLine" : "OffLine");
++	kobject_uevent_env(&dev->kobj, KOBJ_CHANGE, envp);
++}
++
+ /**
+  * usb_add_hcd - finish generic HCD structure initialization and register
+  * @hcd: the usb_hcd structure to initialize
+@@ -3008,6 +3021,7 @@ int usb_add_hcd(struct usb_hcd *hcd,
+ 			usb_hcd_poll_rh_status(hcd);
+ 	}
+ 
++	usb_host_online_or_offline(hcd->self.controller, true);
+ 	return retval;
+ 
+ err_register_root_hub:
+@@ -3099,6 +3113,7 @@ void usb_remove_hcd(struct usb_hcd *hcd)
+ 
+ 	usb_put_invalidate_rhdev(hcd);
+ 	hcd->flags = 0;
++	usb_host_online_or_offline(hcd->self.controller, false);
+ }
+ EXPORT_SYMBOL_GPL(usb_remove_hcd);
+ 
+-- 
+2.52.0
+
