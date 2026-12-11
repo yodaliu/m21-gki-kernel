@@ -85,8 +85,9 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 - **Regular kernel with the stock modules**: boots both when booted temporarily and after flashing, and loads as many modules as stock (310). Touch, keys, headphone output, volume, USB adb, charging, Wi-Fi, Bluetooth and DSD playback work. There are 6 boot WARNINGs, all from stock modules; with the fixed rebuilt modules of the `vendor-modules` branch there are none.
 - **Slim kernel (with built-in KernelSU) with the rebuilt modules**: 310 modules load, 0 boot WARNINGs, the functions above work, and KernelSU gives root.
 - **FW 1.1.1**: the offline verification of its stock modules against this kernel passes; not yet tested on a device.
-- **Patches 0005–0011** (USB DAC mode, 705.6/768 kHz rates, USBHOST uevent, xhci polling on removal, eMMC and microSD timing, rebinding external USB DACs, Quectel information): all four combinations build and pass the KMI check; not yet tested on a device.
-- **Not yet verified**: long suspend/resume and playback runs; whether the M21 plays sound as a USB DAC for a computer (see "USB DAC mode"); devices with SELinux enforcing.
+- **Patches 0005–0011, slim kernel + built-in KernelSU + FW 1.1.1 rebuilt modules**: 310 modules load, 0 boot WARNINGs. In USB DAC mode (with `m21-uac-fix`) Windows plays sound, PCM rate changes from 44.1k to 384k work, and DoP DSD64 switches the output to DSD; `/proc/quec_*`, NTFS and microSD (detected about 10 s into boot) work.
+- **USB DAC limitations**: like stock, the M21 offers the computer rates up to 384 kHz only and takes the rate from the size of the first packet. If the computer resamples the audio (for example Windows shared mode fixed at 384 kHz), DoP DSD128 turns into noise; play it through ASIO or WASAPI exclusive mode. The 705.6/768 kHz rates of patch 0006 are converted to 192 kHz before the DAC in local playback, and in USB DAC mode the computer does not send them, so they are not used yet.
+- **Not yet verified**: long suspend/resume and playback runs; DSD128 through ASIO; external USB DACs with a usbfs player app (patch 0010); devices with SELinux enforcing.
 
 ## Tracking Upstream
 
@@ -184,7 +185,7 @@ adb push /tmp/m21-uac-fix.zip /data/local/tmp/
 adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-uac-fix.zip'   # takes effect after a reboot
 ```
 
-Tested: with the module installed, Windows detects the M21 USB audio device. Sound also needs FiiO's changes to the USB audio gadget, which patch 0005 restores (see Section 2.5 of the guide); that has not been confirmed on a device yet. After switching back to normal mode adb does not come back by itself: turn USB debugging off and on again in the developer options.
+Tested: with the module installed, Windows detects the M21 USB audio device, and with patch 0005 (FiiO's changes to the USB audio gadget, see Section 2.5 of the guide) it plays sound. After switching back to normal mode adb does not come back by itself: turn USB debugging off and on again in the developer options.
 
 ## License
 

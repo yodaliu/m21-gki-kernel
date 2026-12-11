@@ -61,7 +61,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 | Slim kernel + built-in KernelSU + rebuilt modules (patches ①–④) | Only boot is flashed (the other partitions already hold the rebuilt modules). 310 modules load, 0 boot WARNINGs; Wi‑Fi, Bluetooth, USB, charging, audio, the keys and touch work; after installing the KernelSU Manager, `su` gives root |
 | Without patch ③ | Boots normally, but play/pause needs two presses |
 
-**Not yet tested over a long period**: suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off pass. FW 1.1.1 has had the offline verification only (see Section 2.4). Patches ⑤–⑪ have only been built and KMI-checked.
+**Not yet tested over a long period**: suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off pass. FW 1.1.1 has had the offline verification only (see Section 2.4). For the test results of patches ⑤–⑪ and the USB DAC limitations, see "Verification status" in the README.
 
 ---
 
