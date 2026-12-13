@@ -102,6 +102,7 @@ For example, to move to the newest commit of the development branch (to follow a
 ```bash
 scripts/update-upstream.sh android13-5.15
 #   exit 0: done; exit 2: config changed, review config/m21.config.new; exit 1: patch conflict or KMI generation changed
+#   On a patch conflict: resolve it in ~/kernel-common, run git am --continue, then re-run with the same argument; it continues with the next patch
 scripts/build.sh                     # The KMI comparison must pass (crc_diff=0, ns_diff=0, removed=0)
 sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/out-m21/vmlinux.symvers
 scripts/pack.sh && fastboot boot dist/M21-boot-*.img      # Check boot, USB, audio, Wi-Fi, and Bluetooth on the device
