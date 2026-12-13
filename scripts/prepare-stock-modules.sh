@@ -12,6 +12,7 @@ set -euo pipefail
 FW=${FW:-$HOME/m21-fw}
 SCRATCH=/tmp/rv
 die() { echo "ERROR: $*" >&2; exit 1; }
+mkdir -p "$SCRATCH"
 EX=
 if [ -f "$FW/payload.bin" ]; then
   EX=$SCRATCH/ex/$( (realpath "$FW/payload.bin"; stat -c '%s %Y' "$FW/payload.bin") | sha1sum | cut -c1-12)
@@ -36,17 +37,20 @@ VD=$(img vendor_dlkm)
 SD=$(img system_dlkm)
 
 # mount first: a mount of another firmware stops the script before the ramdisk tree is replaced
-# mnt <image> <dir>: mount read-only, or reuse an existing mount only if it is backed by <image>
+# mnt <image> <dir>: mount read-only, or reuse an existing mount only if its loop device is backed by
+# this very file (same inode and device, not deleted): a file replaced at the same path is another firmware
 mnt() {
-  local src back
+  local src back ino maj
   if mountpoint -q "$2"; then
     src=$(findmnt -n -o SOURCE --target "$2")
-    case $src in
-      /dev/loop*) back=$(sudo losetup -n -O BACK-FILE "$src" | sed 's/ (deleted)$//') ;;
-      *) back=$src ;;
-    esac
-    [ "$back" = "$1" ] || die "$2 is mounted from $back, not $1 (another firmware or job?);" \
-      "unmount it with 'sudo umount $2' if nothing else uses it, then re-run"
+    local hint="unmount it with 'sudo umount $2' if nothing else uses it, then re-run"
+    case $src in /dev/loop*) ;; *) die "$2 is mounted from $src, not a loop device of $1; $hint" ;; esac
+    read -r back < <(sudo losetup -n -O BACK-FILE "$src")
+    read -r ino maj < <(sudo losetup -n -O BACK-INO,BACK-MAJ:MIN "$src")
+    case $back in *" (deleted)") die "$2 is backed by a deleted file ($back): the image was replaced; $hint" ;; esac
+    [ "$back" = "$1" ] || die "$2 is mounted from $back, not $1 (another firmware or job?); $hint"
+    [ "$ino" = "$(stat -c %i "$1")" ] && [ "$maj" = "$(stat -c '%Hd:%Ld' "$1")" ] \
+      || die "$2 is backed by another file than $1 (inode $ino on $maj); $hint"
   else
     sudo mount -o ro,loop "$1" "$2"
   fi

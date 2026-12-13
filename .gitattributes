@@ -1,0 +1,3 @@
+# the scripts and their inputs (UPSTREAM, patches, configs) are read in WSL/Linux, also from a
+# Windows checkout with core.autocrlf: every text file is checked out with LF
+* text=auto eol=lf
