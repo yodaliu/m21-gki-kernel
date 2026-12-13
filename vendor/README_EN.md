@@ -208,7 +208,7 @@ The load sequence is described in section 2.2 of [../docs/M21-Kernel-Guide_EN.md
 
 ## FW 1.1.1
 
-305 of the 311 vendor modules in FW 1.1.1 are byte-identical to 1.1.0, and so are the load lists and blocklists. The 6 that changed are reconstructed here from the 1.1.1 stock modules, so the rebuilt set now matches FW 1.1.1. The other figures under "Results" are still the 1.1.0 comparison (the other 305 modules are the same in both).
+305 of the 311 vendor modules in FW 1.1.1 are the same as in 1.1.0 in what `scripts/compare-vendor-modules.py` checks (function names and sizes, exports, imports, strings); the files themselves are not byte-identical (at least the kernel version string in vermagic differs, e.g. `gf7d0984aa5e2` vs `g41a5566ef7b6`). The load lists and blocklists are the same in both. The 6 that changed are reconstructed here from the 1.1.1 stock modules, so the rebuilt set now matches FW 1.1.1. The other figures under "Results" are still the 1.1.0 comparison (the other 305 modules are the same in both).
 
 | Module | Change in 1.1.1 | Reconstructed in | vs stock 1.1.1 |
 |---|---|---|---|
