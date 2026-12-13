@@ -17,18 +17,29 @@ Rebuilt from the stock kernel's disassembly:
 - change_key_code (write only): 1 swaps previous/next and volume up/down.
 
 Unlike stock, a button without a label is skipped instead of being passed to
-strcmp().
+strcmp(). Stock tracked one "a key is down" flag for all buttons, cleared it
+in the interrupt of the release and checked HOLD again after the debounce, so
+turning HOLD on while a key was down lost that key's release, and any second
+key bypassed HOLD while the first was down. Here each button remembers the
+press it reported and the code it used: that press always gets exactly one
+release with the same code, and new presses of a blocked key stay blocked.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- drivers/input/keyboard/gpio_keys.c | 138 ++++++++++++++++++++++++++++-
- 1 file changed, 137 insertions(+), 1 deletion(-)
+ drivers/input/keyboard/gpio_keys.c | 152 ++++++++++++++++++++++++++++-
+ 1 file changed, 149 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/input/keyboard/gpio_keys.c b/drivers/input/keyboard/gpio_keys.c
-index 525c311dd..c050115f7 100644
+index 525c311dd..972fc2b5a 100644
 --- a/drivers/input/keyboard/gpio_keys.c
 +++ b/drivers/input/keyboard/gpio_keys.c
-@@ -53,11 +53,31 @@ struct gpio_button_data {
+@@ -50,14 +50,36 @@ struct gpio_button_data {
+ 	bool disabled;
+ 	bool key_pressed;
+ 	bool suspended;
++	/* FiiO: a press was reported; its release must get through HOLD */
++	bool fiio_down;
++	unsigned int fiio_down_code;
  	bool debounce_use_hrtimer;
  };
  
@@ -53,14 +64,13 @@ index 525c311dd..c050115f7 100644
  	unsigned short *keymap;
 +	/* FiiO: HOLD switch and key remapping */
 +	unsigned int hold_value;	/* last value written to key_hold */
-+	bool key_pressed;		/* a volume/media key is down: bypass HOLD */
 +	bool change_keycode;		/* swap prev/next and volume up/down */
 +	struct gpio_keys_hold_status hold;
 +	struct delayed_work hold_work;
  	struct gpio_button_data data[];
  };
  
-@@ -354,20 +374,104 @@ static DEVICE_ATTR(disabled_switches, S_IWUSR | S_IRUGO,
+@@ -354,20 +376,106 @@ static DEVICE_ATTR(disabled_switches, S_IWUSR | S_IRUGO,
  		   gpio_keys_show_disabled_switches,
  		   gpio_keys_store_disabled_switches);
  
@@ -129,14 +139,16 @@ index 525c311dd..c050115f7 100644
 +	ddata->hold.key_func_is_hold = on && (v & BIT(6));
 +}
 +
-+/* FiiO: true if HOLD blocks this key */
++/*
++ * FiiO: true if HOLD blocks new presses of this key. A release whose press
++ * was reported always gets through (bdata->fiio_down), so turning HOLD on
++ * while a key is down cannot leave the key stuck. Stock bypassed HOLD for
++ * every key while any key was down and lost such releases.
++ */
 +static bool gpio_keys_is_held(struct gpio_button_data *bdata)
 +{
 +	struct gpio_keys_drvdata *ddata = input_get_drvdata(bdata->input);
 +	const struct gpio_keys_hold_status *h = &ddata->hold;
-+
-+	if (ddata->key_pressed)
-+		return false;
 +
 +	switch (bdata->button->code) {
 +	case KEY_PREVIOUSSONG:	return h->key_pre_is_hold;
@@ -165,13 +177,10 @@ index 525c311dd..c050115f7 100644
  	int state;
  
  	state = bdata->debounce_use_hrtimer ?
-@@ -379,11 +483,31 @@ static void gpio_keys_gpio_report_event(struct gpio_button_data *bdata)
+@@ -379,11 +487,44 @@ static void gpio_keys_gpio_report_event(struct gpio_button_data *bdata)
  		return;
  	}
  
-+	if (gpio_keys_is_held(bdata))
-+		return;
-+
 +	code = *bdata->code;
 +	if (ddata->change_keycode) {
 +		if (gpio_keys_desc_is(button, "pre_key"))
@@ -185,41 +194,49 @@ index 525c311dd..c050115f7 100644
 +	}
 +
  	if (type == EV_ABS) {
- 		if (state)
+-		if (state)
++		if (state && !gpio_keys_is_held(bdata))
  			input_event(input, type, button->code, button->value);
- 	} else {
+-	} else {
 -		input_event(input, type, *bdata->code, state);
-+		/* FiiO: the media keys are active high, inverted from the DT flags */
-+		if (gpio_keys_desc_is(button, "pre_key") ||
-+		    gpio_keys_desc_is(button, "next_key") ||
-+		    gpio_keys_desc_is(button, "play_key"))
-+			state = !state;
-+		input_event(input, type, code, state);
++		return;
++	}
++
++	/* FiiO: the media keys are active high, inverted from the DT flags */
++	if (gpio_keys_desc_is(button, "pre_key") ||
++	    gpio_keys_desc_is(button, "next_key") ||
++	    gpio_keys_desc_is(button, "play_key"))
++		state = !state;
++
++	if (state) {
++		if (!READ_ONCE(bdata->fiio_down)) {
++			if (gpio_keys_is_held(bdata))
++				return;
++			bdata->fiio_down_code = code;
++			WRITE_ONCE(bdata->fiio_down, true);
++		}
++		input_event(input, type, bdata->fiio_down_code, 1);
++	} else if (READ_ONCE(bdata->fiio_down)) {
++		/* the release of a reported press, with the code it was reported with */
++		input_event(input, type, bdata->fiio_down_code, 0);
++		WRITE_ONCE(bdata->fiio_down, false);
++	} else if (!gpio_keys_is_held(bdata)) {
++		input_event(input, type, code, 0);
  	}
  }
  
-@@ -417,9 +541,20 @@ static enum hrtimer_restart gpio_keys_debounce_timer(struct hrtimer *t)
- static irqreturn_t gpio_keys_gpio_isr(int irq, void *dev_id)
+@@ -418,6 +559,10 @@ static irqreturn_t gpio_keys_gpio_isr(int irq, void *dev_id)
  {
  	struct gpio_button_data *bdata = dev_id;
-+	struct gpio_keys_drvdata *ddata = input_get_drvdata(bdata->input);
-+	unsigned int code = bdata->button->code;
-+
-+	if (gpio_keys_is_held(bdata))
-+		return IRQ_HANDLED;
  
++	/* FiiO: ignore a held key, unless its press was reported (release) */
++	if (!READ_ONCE(bdata->fiio_down) && gpio_keys_is_held(bdata))
++		return IRQ_HANDLED;
++
  	BUG_ON(irq != bdata->irq);
  
-+	/* FiiO: let the release through even if HOLD turns on meanwhile */
-+	if (code == KEY_VOLUMEDOWN || code == KEY_VOLUMEUP)
-+		ddata->key_pressed = gpiod_get_value(bdata->gpiod) != 0;
-+	if (code >= KEY_NEXTSONG && code <= KEY_PREVIOUSSONG)
-+		ddata->key_pressed = gpiod_get_value(bdata->gpiod) == 0;
-+
  	if (bdata->button->wakeup) {
- 		const struct gpio_keys_button *button = bdata->button;
- 
-@@ -835,6 +970,7 @@ static int gpio_keys_probe(struct platform_device *pdev)
+@@ -835,6 +980,7 @@ static int gpio_keys_probe(struct platform_device *pdev)
  	ddata->pdata = pdata;
  	ddata->input = input;
  	mutex_init(&ddata->disable_lock);

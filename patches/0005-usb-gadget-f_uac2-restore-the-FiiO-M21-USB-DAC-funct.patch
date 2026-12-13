@@ -34,15 +34,20 @@ Rebuilt from the stock kernel's disassembly:
 Unlike stock, the misc device is registered once rather than per
 function instance, and freeing an instance cancels its pending uevent
 work and frees product_name. u_audio only derives the rate when the
-function is uac2_func.
+function is uac2_func. Each function bind uses its own copy of the string
+table and of product_name, freed with the function, where stock wrote the
+configfs string into the static table (which kept a freed pointer once that
+instance was removed). Selecting an alternate setting sends UAC_STATE=STOP
+if START had been sent for the previous stream; stock only cleared the flag,
+so the service never saw STOP when the host went back to alt 0.
 ---
- drivers/usb/gadget/function/f_uac2.c  | 1646 +++++--------------------
+ drivers/usb/gadget/function/f_uac2.c  | 1690 +++++--------------------
  drivers/usb/gadget/function/u_audio.c |   71 ++
  drivers/usb/gadget/function/u_uac2.h  |   49 +-
- 3 files changed, 401 insertions(+), 1365 deletions(-)
+ 3 files changed, 432 insertions(+), 1378 deletions(-)
 
 diff --git a/drivers/usb/gadget/function/f_uac2.c b/drivers/usb/gadget/function/f_uac2.c
-index 673258349..64f8ff2c5 100644
+index 673258349..61ef7d021 100644
 --- a/drivers/usb/gadget/function/f_uac2.c
 +++ b/drivers/usb/gadget/function/f_uac2.c
 @@ -1,6 +1,6 @@
@@ -53,7 +58,7 @@ index 673258349..64f8ff2c5 100644
   *
   * Copyright (C) 2011
   *    Yadwinder Singh (yadi.brar01@gmail.com)
-@@ -8,67 +8,49 @@
+@@ -8,67 +8,61 @@
   *
   * Copyright (C) 2020
   *    Ruslan Bilovol (ruslan.bilovol@gmail.com)
@@ -131,6 +136,8 @@ index 673258349..64f8ff2c5 100644
 +#define USB_OUT_IT_ID	1
 +#define IO_OUT_OT_ID	2
 +#define USB_OUT_CLK_ID	3
++
++#define UAC2_NUM_STRINGS 8	/* the strings below plus the terminator */
  
  struct f_uac2 {
  	struct g_audio g_audio;
@@ -142,10 +149,20 @@ index 673258349..64f8ff2c5 100644
 -	/* Interrupt IN endpoint of AC interface */
 -	struct usb_ep	*int_ep;
 -	atomic_t	int_count;
++	/*
++	 * Per-function copy of the string table and of product_name: composite
++	 * keeps pointers to these strings until the function is unbound, so
++	 * they must not be shared with another instance or with the configfs
++	 * attribute (stock wrote product_name into the static table).
++	 */
++	char *name;
++	struct usb_string strings[UAC2_NUM_STRINGS];
++	struct usb_gadget_strings str;
++	struct usb_gadget_strings *gstrings[2];
  };
  
  static inline struct f_uac2 *func_to_uac2(struct usb_function *f)
-@@ -76,51 +58,31 @@ static inline struct f_uac2 *func_to_uac2(struct usb_function *f)
+@@ -76,70 +70,40 @@ static inline struct f_uac2 *func_to_uac2(struct usb_function *f)
  	return container_of(f, struct f_uac2, g_audio.func);
  }
  
@@ -179,7 +196,7 @@ index 673258349..64f8ff2c5 100644
 -static char clksrc_in[8];
 -static char clksrc_out[8];
 -
- static struct usb_string strings_fn[] = {
+-static struct usb_string strings_fn[] = {
 -	[STR_ASSOC].s = "Source/Sink",
 -	[STR_IF_CTRL].s = "Topology Control",
 -	[STR_CLKSRC_IN].s = clksrc_in,
@@ -194,6 +211,7 @@ index 673258349..64f8ff2c5 100644
 -	[STR_AS_OUT_ALT1].s = "Playback Active",
 -	[STR_AS_IN_ALT0].s = "Capture Inactive",
 -	[STR_AS_IN_ALT1].s = "Capture Active",
++static const struct usb_string strings_fn[UAC2_NUM_STRINGS] = {
 +	[STR_ASSOC].s = "FiiO M11S",
 +	[STR_IF_CTRL].s = "FiiO M11S",
 +	[STR_CLKSRC_OUT].s = "Internal Clock",
@@ -204,7 +222,18 @@ index 673258349..64f8ff2c5 100644
  	{ },
  };
  
-@@ -139,7 +101,7 @@ static struct usb_interface_assoc_descriptor iad_desc = {
+-static struct usb_gadget_strings str_fn = {
+-	.language = 0x0409,	/* en-us */
+-	.strings = strings_fn,
+-};
+-
+-static struct usb_gadget_strings *fn_strings[] = {
+-	&str_fn,
+-	NULL,
+-};
+-
+ static struct usb_interface_assoc_descriptor iad_desc = {
+ 	.bLength = sizeof iad_desc,
  	.bDescriptorType = USB_DT_INTERFACE_ASSOCIATION,
  
  	.bFirstInterface = 0,
@@ -213,7 +242,7 @@ index 673258349..64f8ff2c5 100644
  	.bFunctionClass = USB_CLASS_AUDIO,
  	.bFunctionSubClass = UAC2_FUNCTION_SUBCLASS_UNDEFINED,
  	.bFunctionProtocol = UAC_VERSION_2,
-@@ -151,33 +113,21 @@ static struct usb_interface_descriptor std_ac_if_desc = {
+@@ -151,33 +115,21 @@ static struct usb_interface_descriptor std_ac_if_desc = {
  	.bDescriptorType = USB_DT_INTERFACE,
  
  	.bAlternateSetting = 0,
@@ -251,7 +280,7 @@ index 673258349..64f8ff2c5 100644
  	.bAssocTerminal = 0,
  };
  
-@@ -187,59 +137,28 @@ static struct uac2_input_terminal_descriptor usb_out_it_desc = {
+@@ -187,59 +139,28 @@ static struct uac2_input_terminal_descriptor usb_out_it_desc = {
  	.bDescriptorType = USB_DT_CS_INTERFACE,
  
  	.bDescriptorSubtype = UAC_INPUT_TERMINAL,
@@ -260,7 +289,8 @@ index 673258349..64f8ff2c5 100644
  	.wTerminalType = cpu_to_le16(UAC_TERMINAL_STREAMING),
  	.bAssocTerminal = 0,
 -	/* .bCSourceID = DYNAMIC */
--	.iChannelNames = 0,
++	.bCSourceID = USB_OUT_CLK_ID,
+ 	.iChannelNames = 0,
 -	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
 -};
 -
@@ -274,8 +304,7 @@ index 673258349..64f8ff2c5 100644
 -	.wTerminalType = cpu_to_le16(UAC_INPUT_TERMINAL_MICROPHONE),
 -	.bAssocTerminal = 0,
 -	/* .bCSourceID = DYNAMIC */
-+	.bCSourceID = USB_OUT_CLK_ID,
- 	.iChannelNames = 0,
+-	.iChannelNames = 0,
 -	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
 -};
 -
@@ -320,7 +349,7 @@ index 673258349..64f8ff2c5 100644
  static struct uac2_ac_header_descriptor ac_hdr_desc = {
  	.bLength = sizeof ac_hdr_desc,
  	.bDescriptorType = USB_DT_CS_INTERFACE,
-@@ -247,46 +166,11 @@ static struct uac2_ac_header_descriptor ac_hdr_desc = {
+@@ -247,46 +168,11 @@ static struct uac2_ac_header_descriptor ac_hdr_desc = {
  	.bDescriptorSubtype = UAC_MS_HEADER,
  	.bcdADC = cpu_to_le16(0x200),
  	.bCategory = UAC2_FUNCTION_IO_BOX,
@@ -369,7 +398,7 @@ index 673258349..64f8ff2c5 100644
  /* Audio Streaming OUT Interface - Alt0 */
  static struct usb_interface_descriptor std_as_out_if0_desc = {
  	.bLength = sizeof std_as_out_if0_desc,
-@@ -299,7 +183,7 @@ static struct usb_interface_descriptor std_as_out_if0_desc = {
+@@ -299,7 +185,7 @@ static struct usb_interface_descriptor std_as_out_if0_desc = {
  	.bInterfaceProtocol = UAC_VERSION_2,
  };
  
@@ -378,7 +407,7 @@ index 673258349..64f8ff2c5 100644
  static struct usb_interface_descriptor std_as_out_if1_desc = {
  	.bLength = sizeof std_as_out_if1_desc,
  	.bDescriptorType = USB_DT_INTERFACE,
-@@ -311,19 +195,44 @@ static struct usb_interface_descriptor std_as_out_if1_desc = {
+@@ -311,19 +197,44 @@ static struct usb_interface_descriptor std_as_out_if1_desc = {
  	.bInterfaceProtocol = UAC_VERSION_2,
  };
  
@@ -425,7 +454,7 @@ index 673258349..64f8ff2c5 100644
  /* Audio USB_OUT Format */
  static struct uac2_format_type_i_descriptor as_out_fmt1_desc = {
  	.bLength = sizeof as_out_fmt1_desc,
-@@ -338,8 +247,8 @@ static struct usb_endpoint_descriptor fs_epout_desc = {
+@@ -338,8 +249,8 @@ static struct usb_endpoint_descriptor fs_epout_desc = {
  	.bDescriptorType = USB_DT_ENDPOINT,
  
  	.bEndpointAddress = USB_DIR_OUT,
@@ -436,7 +465,7 @@ index 673258349..64f8ff2c5 100644
  	.bInterval = 1,
  };
  
-@@ -347,27 +256,16 @@ static struct usb_endpoint_descriptor hs_epout_desc = {
+@@ -347,27 +258,16 @@ static struct usb_endpoint_descriptor hs_epout_desc = {
  	.bLength = USB_DT_ENDPOINT_SIZE,
  	.bDescriptorType = USB_DT_ENDPOINT,
  
@@ -471,7 +500,7 @@ index 673258349..64f8ff2c5 100644
  };
  
  /* CS AS ISO OUT Endpoint */
-@@ -378,142 +276,8 @@ static struct uac2_iso_endpoint_descriptor as_iso_out_desc = {
+@@ -378,142 +278,8 @@ static struct uac2_iso_endpoint_descriptor as_iso_out_desc = {
  	.bDescriptorSubtype = UAC_EP_GENERAL,
  	.bmAttributes = 0,
  	.bmControls = 0,
@@ -616,7 +645,7 @@ index 673258349..64f8ff2c5 100644
  };
  
  static struct usb_descriptor_header *fs_audio_desc[] = {
-@@ -521,17 +285,10 @@ static struct usb_descriptor_header *fs_audio_desc[] = {
+@@ -521,17 +287,10 @@ static struct usb_descriptor_header *fs_audio_desc[] = {
  	(struct usb_descriptor_header *)&std_ac_if_desc,
  
  	(struct usb_descriptor_header *)&ac_hdr_desc,
@@ -634,7 +663,7 @@ index 673258349..64f8ff2c5 100644
  	(struct usb_descriptor_header *)&std_as_out_if0_desc,
  	(struct usb_descriptor_header *)&std_as_out_if1_desc,
  
-@@ -539,15 +296,12 @@ static struct usb_descriptor_header *fs_audio_desc[] = {
+@@ -539,15 +298,12 @@ static struct usb_descriptor_header *fs_audio_desc[] = {
  	(struct usb_descriptor_header *)&as_out_fmt1_desc,
  	(struct usb_descriptor_header *)&fs_epout_desc,
  	(struct usb_descriptor_header *)&as_iso_out_desc,
@@ -655,7 +684,7 @@ index 673258349..64f8ff2c5 100644
  	NULL,
  };
  
-@@ -556,17 +310,10 @@ static struct usb_descriptor_header *hs_audio_desc[] = {
+@@ -556,17 +312,10 @@ static struct usb_descriptor_header *hs_audio_desc[] = {
  	(struct usb_descriptor_header *)&std_ac_if_desc,
  
  	(struct usb_descriptor_header *)&ac_hdr_desc,
@@ -673,7 +702,7 @@ index 673258349..64f8ff2c5 100644
  	(struct usb_descriptor_header *)&std_as_out_if0_desc,
  	(struct usb_descriptor_header *)&std_as_out_if1_desc,
  
-@@ -574,15 +321,12 @@ static struct usb_descriptor_header *hs_audio_desc[] = {
+@@ -574,15 +323,12 @@ static struct usb_descriptor_header *hs_audio_desc[] = {
  	(struct usb_descriptor_header *)&as_out_fmt1_desc,
  	(struct usb_descriptor_header *)&hs_epout_desc,
  	(struct usb_descriptor_header *)&as_iso_out_desc,
@@ -694,7 +723,7 @@ index 673258349..64f8ff2c5 100644
  	NULL,
  };
  
-@@ -591,368 +335,109 @@ static struct usb_descriptor_header *ss_audio_desc[] = {
+@@ -591,368 +337,109 @@ static struct usb_descriptor_header *ss_audio_desc[] = {
  	(struct usb_descriptor_header *)&std_ac_if_desc,
  
  	(struct usb_descriptor_header *)&ac_hdr_desc,
@@ -1027,7 +1056,8 @@ index 673258349..64f8ff2c5 100644
 -
 -	as_out_hdr_desc.bTerminalLink = usb_out_it_desc.bTerminalID;
 -	as_in_hdr_desc.bTerminalLink = usb_in_ot_desc.bTerminalID;
--
++	struct f_uac2_opts *opts = container_of(work, struct f_uac2_opts, work);
+ 
 -	iad_desc.bInterfaceCount = 1;
 -	ac_hdr_desc.wTotalLength = cpu_to_le16(sizeof(ac_hdr_desc));
 -
@@ -1036,8 +1066,7 @@ index 673258349..64f8ff2c5 100644
 -
 -		len += sizeof(in_clk_src_desc);
 -		len += sizeof(usb_in_ot_desc);
-+	struct f_uac2_opts *opts = container_of(work, struct f_uac2_opts, work);
- 
+-
 -		if (FUIN_EN(opts))
 -			len += in_feature_unit_desc->bLength;
 -
@@ -1123,23 +1152,35 @@ index 673258349..64f8ff2c5 100644
  }
  
  static int
-@@ -967,371 +452,85 @@ afunc_bind(struct usb_configuration *cfg, struct usb_function *fn)
+@@ -967,371 +454,95 @@ afunc_bind(struct usb_configuration *cfg, struct usb_function *fn)
  	struct usb_string *us;
  	int ret;
  
 -	ret = afunc_validate_opts(agdev, dev);
 -	if (ret)
 -		return ret;
-+	if (uac2_opts->product_name) {
-+		strings_fn[STR_ASSOC].s = uac2_opts->product_name;
-+		strings_fn[STR_IF_CTRL].s = uac2_opts->product_name;
-+		strings_fn[STR_USB_IT].s = uac2_opts->product_name;
-+		strings_fn[STR_IO_OT].s = uac2_opts->product_name;
-+		strings_fn[STR_AS_OUT_ALT0].s = uac2_opts->product_name;
-+		strings_fn[STR_AS_OUT_ALT1].s = uac2_opts->product_name;
+-
+-	us = usb_gstrings_attach(cdev, fn_strings, ARRAY_SIZE(strings_fn));
++	memcpy(uac2->strings, strings_fn, sizeof(uac2->strings));
++	kfree(uac2->name);
++	mutex_lock(&uac2_opts->lock);
++	uac2->name = uac2_opts->product_name ?
++		     kstrdup(uac2_opts->product_name, GFP_KERNEL) : NULL;
++	mutex_unlock(&uac2_opts->lock);
++	if (uac2->name) {
++		uac2->strings[STR_ASSOC].s = uac2->name;
++		uac2->strings[STR_IF_CTRL].s = uac2->name;
++		uac2->strings[STR_USB_IT].s = uac2->name;
++		uac2->strings[STR_IO_OT].s = uac2->name;
++		uac2->strings[STR_AS_OUT_ALT0].s = uac2->name;
++		uac2->strings[STR_AS_OUT_ALT1].s = uac2->name;
 +	}
- 
- 	us = usb_gstrings_attach(cdev, fn_strings, ARRAY_SIZE(strings_fn));
++	uac2->str.language = 0x0409;	/* en-us */
++	uac2->str.strings = uac2->strings;
++	uac2->gstrings[0] = &uac2->str;
++	uac2->gstrings[1] = NULL;
++
++	us = usb_gstrings_attach(cdev, uac2->gstrings, UAC2_NUM_STRINGS);
  	if (IS_ERR(us))
  		return PTR_ERR(us);
 -
@@ -1337,9 +1378,8 @@ index 673258349..64f8ff2c5 100644
 +	if (!agdev->out_ep) {
  		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
 -		return ret;
-+		return -ENODEV;
- 	}
- 
+-	}
+-
 -	if (EPOUT_EN(uac2_opts)) {
 -		agdev->out_ep = usb_ep_autoconfig(gadget, &fs_epout_desc);
 -		if (!agdev->out_ep) {
@@ -1366,8 +1406,9 @@ index 673258349..64f8ff2c5 100644
 -			ret = -ENODEV;
 -			goto err_free_fu;
 -		}
--	}
--
++		return -ENODEV;
+ 	}
+ 
 -	agdev->in_ep_maxpsize = max_t(u16,
 -				le16_to_cpu(fs_epin_desc.wMaxPacketSize),
 -				le16_to_cpu(hs_epin_desc.wMaxPacketSize));
@@ -1393,10 +1434,10 @@ index 673258349..64f8ff2c5 100644
 -	ss_epin_fback_desc.bEndpointAddress = fs_epin_fback_desc.bEndpointAddress;
 -	ss_epin_desc.bEndpointAddress = fs_epin_desc.bEndpointAddress;
 -	ss_ep_int_desc.bEndpointAddress = fs_ep_int_desc.bEndpointAddress;
+-
+-	setup_descriptor(uac2_opts);
 +	hs_epout_desc.wMaxPacketSize = fs_epout_desc.wMaxPacketSize;
  
--	setup_descriptor(uac2_opts);
--
 -	ret = usb_assign_descriptors(fn, fs_audio_desc, hs_audio_desc, ss_audio_desc,
 -				     ss_audio_desc);
 +	ret = usb_assign_descriptors(fn, fs_audio_desc, hs_audio_desc,
@@ -1484,18 +1525,18 @@ index 673258349..64f8ff2c5 100644
 -	if (req == NULL) {
 -		ret = -ENOMEM;
 -		goto err_dec_int_count;
--	}
--
--	msg = kzalloc(sizeof(*msg), GFP_ATOMIC);
--	if (msg == NULL) {
--		ret = -ENOMEM;
--		goto err_free_request;
 +	ret = g_audio_setup(agdev, "FIIO UAC2", "FIIO_UAC2_Gadget");
 +	if (ret) {
 +		usb_free_all_descriptors(fn);
 +		agdev->gadget = NULL;
  	}
  
+-	msg = kzalloc(sizeof(*msg), GFP_ATOMIC);
+-	if (msg == NULL) {
+-		ret = -ENOMEM;
+-		goto err_free_request;
+-	}
+-
 -	w_index = unit_id << 8 | uac2->ac_intf;
 -	w_value = cs << 8;
 -
@@ -1526,7 +1567,7 @@ index 673258349..64f8ff2c5 100644
  	return ret;
  }
  
-@@ -1341,52 +540,49 @@ afunc_set_alt(struct usb_function *fn, unsigned intf, unsigned alt)
+@@ -1341,52 +552,54 @@ afunc_set_alt(struct usb_function *fn, unsigned intf, unsigned alt)
  	struct usb_composite_dev *cdev = fn->config->cdev;
  	struct f_uac2 *uac2 = func_to_uac2(fn);
  	struct g_audio *agdev = func_to_g_audio(fn);
@@ -1600,12 +1641,17 @@ index 673258349..64f8ff2c5 100644
 +		opts->setup_changed = true;
 +		opts->setup = true;
 +	}
-+	opts->uac2_status = false;
++	/*
++	 * The previous stream (if any) has ended: send STOP if START was sent.
++	 * A new stream sends START again with its first packet. Stock only
++	 * cleared the flag here, so the service never got STOP for alt 0.
++	 */
++	uac2_report_stop(opts);
 +
  	return ret;
  }
  
-@@ -1414,13 +610,13 @@ static void
+@@ -1414,13 +627,13 @@ static void
  afunc_disable(struct usb_function *fn)
  {
  	struct f_uac2 *uac2 = func_to_uac2(fn);
@@ -1623,23 +1669,23 @@ index 673258349..64f8ff2c5 100644
  }
  
  static int
-@@ -1435,66 +631,21 @@ in_rq_cur(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+@@ -1435,66 +648,21 @@ in_rq_cur(struct usb_function *fn, const struct usb_ctrlrequest *cr)
  	u8 entity_id = (w_index >> 8) & 0xff;
  	u8 control_selector = w_value >> 8;
  	int value = -EOPNOTSUPP;
 -	int p_srate, c_srate;
--
+ 
 -	p_srate = opts->p_srate;
 -	c_srate = opts->c_srate;
--
--	if ((entity_id == USB_IN_CLK_ID) || (entity_id == USB_OUT_CLK_ID)) {
--		if (control_selector == UAC2_CS_CONTROL_SAM_FREQ) {
--			struct cntrl_cur_lay3 c;
- 
--			memset(&c, 0, sizeof(struct cntrl_cur_lay3));
 +	if (control_selector == UAC2_CS_CONTROL_SAM_FREQ) {
 +		struct cntrl_cur_lay3 c;
  
+-	if ((entity_id == USB_IN_CLK_ID) || (entity_id == USB_OUT_CLK_ID)) {
+-		if (control_selector == UAC2_CS_CONTROL_SAM_FREQ) {
+-			struct cntrl_cur_lay3 c;
+-
+-			memset(&c, 0, sizeof(struct cntrl_cur_lay3));
+-
 -			if (entity_id == USB_IN_CLK_ID)
 -				c.dCUR = cpu_to_le32(p_srate);
 -			else if (entity_id == USB_OUT_CLK_ID)
@@ -1701,7 +1747,7 @@ index 673258349..64f8ff2c5 100644
  	}
  
  	return value;
-@@ -1505,77 +656,26 @@ in_rq_range(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+@@ -1505,77 +673,26 @@ in_rq_range(struct usb_function *fn, const struct usb_ctrlrequest *cr)
  {
  	struct usb_request *req = fn->config->cdev->req;
  	struct g_audio *agdev = func_to_g_audio(fn);
@@ -1791,7 +1837,7 @@ index 673258349..64f8ff2c5 100644
  	}
  
  	return value;
-@@ -1592,82 +692,20 @@ ac_rq_in(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+@@ -1592,82 +709,20 @@ ac_rq_in(struct usb_function *fn, const struct usb_ctrlrequest *cr)
  		return -EOPNOTSUPP;
  }
  
@@ -1880,7 +1926,7 @@ index 673258349..64f8ff2c5 100644
  	return -EOPNOTSUPP;
  }
  
-@@ -1743,15 +781,7 @@ static struct configfs_item_operations f_uac2_item_ops = {
+@@ -1743,15 +798,7 @@ static struct configfs_item_operations f_uac2_item_ops = {
  	.release	= f_uac2_attr_release,
  };
  
@@ -1897,7 +1943,7 @@ index 673258349..64f8ff2c5 100644
  static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
  					 char *page)			\
  {									\
-@@ -1759,7 +789,7 @@ static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
+@@ -1759,7 +806,7 @@ static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
  	int result;							\
  									\
  	mutex_lock(&opts->lock);					\
@@ -1906,7 +1952,7 @@ index 673258349..64f8ff2c5 100644
  	mutex_unlock(&opts->lock);					\
  									\
  	return result;							\
-@@ -1770,7 +800,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
+@@ -1770,7 +817,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
  {									\
  	struct f_uac2_opts *opts = to_f_uac2_opts(item);		\
  	int ret;							\
@@ -1915,7 +1961,7 @@ index 673258349..64f8ff2c5 100644
  									\
  	mutex_lock(&opts->lock);					\
  	if (opts->refcnt) {						\
-@@ -1778,7 +808,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
+@@ -1778,7 +825,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
  		goto end;						\
  	}								\
  									\
@@ -1924,7 +1970,7 @@ index 673258349..64f8ff2c5 100644
  	if (ret)							\
  		goto end;						\
  									\
-@@ -1792,83 +822,49 @@ end:									\
+@@ -1792,83 +839,49 @@ end:									\
  									\
  CONFIGFS_ATTR(f_uac2_opts_, name)
  
@@ -2050,7 +2096,7 @@ index 673258349..64f8ff2c5 100644
  
  static struct configfs_attribute *f_uac2_attrs[] = {
  	&f_uac2_opts_attr_p_chmask,
-@@ -1877,22 +873,8 @@ static struct configfs_attribute *f_uac2_attrs[] = {
+@@ -1877,22 +890,8 @@ static struct configfs_attribute *f_uac2_attrs[] = {
  	&f_uac2_opts_attr_c_chmask,
  	&f_uac2_opts_attr_c_srate,
  	&f_uac2_opts_attr_c_ssize,
@@ -2074,7 +2120,7 @@ index 673258349..64f8ff2c5 100644
  	NULL,
  };
  
-@@ -1907,11 +889,14 @@ static void afunc_free_inst(struct usb_function_instance *f)
+@@ -1907,11 +906,14 @@ static void afunc_free_inst(struct usb_function_instance *f)
  	struct f_uac2_opts *opts;
  
  	opts = container_of(f, struct f_uac2_opts, func_inst);
@@ -2089,7 +2135,7 @@ index 673258349..64f8ff2c5 100644
  	struct f_uac2_opts *opts;
  
  	opts = kzalloc(sizeof(*opts), GFP_KERNEL);
-@@ -1924,28 +909,22 @@ static struct usb_function_instance *afunc_alloc_inst(void)
+@@ -1924,28 +926,22 @@ static struct usb_function_instance *afunc_alloc_inst(void)
  	config_group_init_type_name(&opts->func_inst.group, "",
  				    &f_uac2_func_type);
  
@@ -2129,7 +2175,15 @@ index 673258349..64f8ff2c5 100644
  	return &opts->func_inst;
  }
  
-@@ -1965,16 +944,15 @@ static void afunc_free(struct usb_function *f)
+@@ -1956,6 +952,7 @@ static void afunc_free(struct usb_function *f)
+ 
+ 	agdev = func_to_g_audio(f);
+ 	opts = container_of(f->fi, struct f_uac2_opts, func_inst);
++	kfree(func_to_uac2(f)->name);
+ 	kfree(agdev);
+ 	mutex_lock(&opts->lock);
+ 	--opts->refcnt;
+@@ -1965,16 +962,15 @@ static void afunc_free(struct usb_function *f)
  static void afunc_unbind(struct usb_configuration *c, struct usb_function *f)
  {
  	struct g_audio *agdev = func_to_g_audio(f);

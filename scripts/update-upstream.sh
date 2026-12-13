@@ -7,6 +7,9 @@
 # Environment (optional): SRC (default $HOME/kernel-common), CLANG (default $HOME/toolchains/clang-r450784e)
 #
 # Exit codes: 0 = done, 2 = config changed (review config/m21.config.new), 1 = error/conflict.
+# After a conflict: resolve it in $SRC, 'git am --continue', then run the script again with the same
+# <ref>: it keeps the branch m21-<new sha> and continues after the patches already on it (each one is
+# checked by subject). RESTART=1 drops that branch and starts again from the new base.
 # After success: scripts/build.sh, scripts/verify-all-modules.py, boot test, then commit this repo.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,6 +22,8 @@ export GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-$(git config user.email || ech
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 if [ ! -d "$SRC/.git" ]; then git init -q "$SRC"; git -C "$SRC" remote add origin "$UPSTREAM_URL"; fi
+[ ! -d "$(git -C "$SRC" rev-parse --absolute-git-dir)/rebase-apply" ] \
+  || die "a 'git am' is in progress in $SRC: resolve it and run 'git am --continue' (or 'git am --abort') first"
 [ -z "$(git -C "$SRC" status --short --untracked-files=no)" ] || die "$SRC has uncommitted changes"
 
 # 1. fetch only the requested commit (shallow) plus the current base (needed for --3way)
@@ -43,11 +48,25 @@ echo "new version:  $VER, KMI generation $NEWKMI"
 
 # 3. replay the patches on the new base
 BR=m21-${NEW:0:12}
-git -C "$SRC" switch -q -C "$BR" "$NEW"
+if [ "${RESTART:-}" != 1 ] && git -C "$SRC" rev-parse -q --verify "refs/heads/$BR" >/dev/null; then
+  git -C "$SRC" switch -q "$BR"
+  git -C "$SRC" merge-base --is-ancestor "$NEW" HEAD || die "$BR does not start at $NEW (RESTART=1 rebuilds it)"
+  echo "continuing on the existing branch $BR (RESTART=1 starts again from $NEW)"
+else
+  git -C "$SRC" switch -q -C "$BR" "$NEW"
+fi
+mapfile -t DONE < <(git -C "$SRC" log --reverse --format=%s "$NEW..HEAD")
+i=0
 for p in "$ROOT"/patches/*.patch; do
+  subj=$(git -C "$SRC" mailinfo /dev/null /dev/null < "$p" | sed -n 's/^Subject: //p')
+  if [ $i -lt ${#DONE[@]} ]; then
+    [ "${DONE[$i]}" = "$subj" ] || die "commit $((i + 1)) on $BR is '${DONE[$i]}', expected '$subj' (RESTART=1 starts again)"
+    echo "already applied: $(basename "$p")"; i=$((i + 1)); continue
+  fi
   git -C "$SRC" am -q --3way "$p" || die "conflict in $(basename "$p"): resolve in $SRC, 'git am --continue', then re-run this script with ref $NEW"
-  echo "applied: $(basename "$p")"
+  echo "applied: $(basename "$p")"; i=$((i + 1))
 done
+[ $i -ge ${#DONE[@]} ] || die "$BR has ${#DONE[@]} commits on top of $NEW but there are only $i patches"
 rm -f "$ROOT"/patches/*.patch
 git -C "$SRC" format-patch -q --zero-commit --no-signature "$NEW..HEAD" -o "$ROOT/patches"
 

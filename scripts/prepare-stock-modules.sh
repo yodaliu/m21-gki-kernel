@@ -3,25 +3,57 @@
 #   vendor_boot ramdisk -> /tmp/rv/rd/lib/modules   (first-stage modules, 259 .ko)
 #   vendor_dlkm.img     -> /mnt/vdlkm  (read-only)  (227 .ko)
 #   system_dlkm.img     -> /mnt/sdlkm  (read-only)  (2 .ko)
-# Images are taken from $FW/extracted/ when present, otherwise extracted from payload.bin into /tmp/rv/ex.
+# Images are taken from $FW/extracted/ when present, otherwise extracted from payload.bin into
+# /tmp/rv/ex/<id>, one directory per payload.bin (path, size and time), so firmware versions never mix.
+# A mount point already in use must be backed by this firmware's image; otherwise the script stops
+# and leaves it mounted (unmount it yourself: sudo umount /mnt/vdlkm /mnt/sdlkm).
 # Note: WSL drops loop mounts when the distro shuts down -- just run this script again.
 set -euo pipefail
 FW=${FW:-$HOME/m21-fw}
 SCRATCH=/tmp/rv
-mkdir -p "$SCRATCH/ex"
+die() { echo "ERROR: $*" >&2; exit 1; }
+EX=
+if [ -f "$FW/payload.bin" ]; then
+  EX=$SCRATCH/ex/$( (realpath "$FW/payload.bin"; stat -c '%s %Y' "$FW/payload.bin") | sha1sum | cut -c1-12)
+fi
 
 img() {  # img <partition> -> prints path of <partition>.img
   local p="$FW/extracted/$1.img"
   if [ ! -f "$p" ]; then
-    p="$SCRATCH/ex/$1.img"
-    [ -f "$p" ] || "$FW/payload-dumper-go" -partitions "$1" -o "$SCRATCH/ex" "$FW/payload.bin" >/dev/null
+    [ -n "$EX" ] || die "neither $p nor $FW/payload.bin exists"
+    p="$EX/$1.img"
+    if [ ! -f "$p" ]; then
+      mkdir -p "$EX"
+      "$FW/payload-dumper-go" -partitions "$1" -o "$EX" "$FW/payload.bin" >/dev/null
+      [ -f "$p" ] || die "payload-dumper-go did not produce $p"
+    fi
   fi
-  echo "$p"
+  realpath "$p"
 }
 
 VB=$(img vendor_boot)
 VD=$(img vendor_dlkm)
 SD=$(img system_dlkm)
+
+# mount first: a mount of another firmware stops the script before the ramdisk tree is replaced
+# mnt <image> <dir>: mount read-only, or reuse an existing mount only if it is backed by <image>
+mnt() {
+  local src back
+  if mountpoint -q "$2"; then
+    src=$(findmnt -n -o SOURCE --target "$2")
+    case $src in
+      /dev/loop*) back=$(sudo losetup -n -O BACK-FILE "$src" | sed 's/ (deleted)$//') ;;
+      *) back=$src ;;
+    esac
+    [ "$back" = "$1" ] || die "$2 is mounted from $back, not $1 (another firmware or job?);" \
+      "unmount it with 'sudo umount $2' if nothing else uses it, then re-run"
+  else
+    sudo mount -o ro,loop "$1" "$2"
+  fi
+}
+sudo mkdir -p /mnt/vdlkm /mnt/sdlkm
+mnt "$VD" /mnt/vdlkm
+mnt "$SD" /mnt/sdlkm
 
 # vendor_boot v3/v4 header: page_size @8+4, vendor_ramdisk_size @24, header_size after cmdline[2048]+tags_addr+name[16]
 python3 - "$VB" "$SCRATCH/ramdisk.bin" <<'EOF'
@@ -42,7 +74,4 @@ cd "$SCRATCH/rd"
 (lz4 -dc "$SCRATCH/ramdisk.bin" 2>/dev/null || gzip -dc "$SCRATCH/ramdisk.bin") | cpio -idm --quiet
 echo "vendor_boot modules: $(ls lib/modules/*.ko | wc -l), first-stage modules.load: $(wc -l < lib/modules/modules.load) lines"
 
-sudo mkdir -p /mnt/vdlkm /mnt/sdlkm
-mountpoint -q /mnt/vdlkm || sudo mount -o ro,loop "$VD" /mnt/vdlkm
-mountpoint -q /mnt/sdlkm || sudo mount -o ro,loop "$SD" /mnt/sdlkm
 echo "vendor_dlkm modules: $(sudo find /mnt/vdlkm -name '*.ko' | wc -l), system_dlkm modules: $(sudo find /mnt/sdlkm -name '*.ko' | wc -l)"
