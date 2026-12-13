@@ -36,6 +36,7 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0 and 1.1.1, A
 | `scripts/prepare-stock-modules.sh` | 從原廠韌體取出 vendor_boot、vendor_dlkm、system_dlkm 的模組 |
 | `scripts/verify-all-modules.py` | 離線驗證全部原廠模組的相容性（CRC、未解析、重複導出、命名空間、載入順序） |
 | `scripts/test_verify_all_modules.py` | `verify-all-modules.py` 的單元測試（`cd scripts && python3 -m unittest test_verify_all_modules`） |
+| `scripts/test-patch-sims.sh`、`scripts/sim/` | 0003（HOLD、喚醒按鍵）與 0005（USB DAC uevent）FiiO 邏輯的主機回歸測試：從已套用補丁的原始碼樹取出函式，配合替代的 kernel API 執行（`SRC=<ACK 樹> scripts/test-patch-sims.sh`） |
 | `.github/workflows/build.yml` | GitHub Actions：自動建置四種組合並做 KMI 比對（見「建置」） |
 | `scripts/check-upstream.sh` | 檢查 ACK 和 KernelSU 有沒有比 `UPSTREAM` 更新的版本（`.github/workflows/upstream-check.yml` 每週執行） |
 | `scripts/update-upstream.sh` | 把補丁搬到新的上游 tag 或 commit 上，並更新 `UPSTREAM`、`patches/` 和 config |

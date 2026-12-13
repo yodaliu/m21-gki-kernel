@@ -36,6 +36,7 @@ The M21 is FiiO's Android portable music player (Snapdragon 680 / SM6225, Androi
 | `scripts/prepare-stock-modules.sh` | Extracts modules from vendor_boot, vendor_dlkm, and system_dlkm in the stock firmware |
 | `scripts/verify-all-modules.py` | Verifies compatibility of all stock modules offline (CRCs, unresolved symbols, duplicate exports, namespaces, and load order) |
 | `scripts/test_verify_all_modules.py` | Unit tests for `verify-all-modules.py` (`cd scripts && python3 -m unittest test_verify_all_modules`) |
+| `scripts/test-patch-sims.sh`, `scripts/sim/` | Host regression tests for the FiiO logic of 0003 (HOLD, wakeup keys) and 0005 (USB DAC uevents): the functions are cut out of the patched source tree and run against stubbed kernel APIs (`SRC=<ACK tree> scripts/test-patch-sims.sh`) |
 | `.github/workflows/build.yml` | GitHub Actions: builds the four combinations automatically and runs the KMI check (see "Build") |
 | `scripts/check-upstream.sh` | Checks whether ACK or KernelSU has a version newer than `UPSTREAM` (run weekly by `.github/workflows/upstream-check.yml`) |
 | `scripts/update-upstream.sh` | Rebases the patches onto a new upstream tag or commit and updates `UPSTREAM`, `patches/`, and the config |

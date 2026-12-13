@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Claude Opus 5.5" <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 22:23:38 +0800
-Subject: [PATCH] usb: gadget: f_uac2: restore the FiiO M21 USB DAC function
+Subject: [PATCH] usb: gadget: f_uac2: restore the FiiO M21 USB DAC
+ function
 
 USB DAC mode on the FiiO M21 relies on changes the stock kernel
 (5.15.41-android13-8) makes to f_uac2 and u_audio. With the upstream
@@ -39,15 +40,22 @@ table and of product_name, freed with the function, where stock wrote the
 configfs string into the static table (which kept a freed pointer once that
 instance was removed). Selecting an alternate setting sends UAC_STATE=STOP
 if START had been sent for the previous stream; stock only cleared the flag,
-so the service never saw STOP when the host went back to alt 0.
+so the service never saw STOP when the host went back to alt 0. Each
+START and STOP is queued with its rate, format and UAC_SETUP change and
+sent in order: stock's work read the live state when it ran, so a STOP
+followed quickly by the next stream's START was merged into one event.
+When the service does not read and the 8-entry queue fills up, a whole
+unsent START/STOP pair is dropped, never the STOP of a START already
+sent, so START and STOP keep alternating; freeing the instance sends
+what is still queued instead of cancelling it.
 ---
- drivers/usb/gadget/function/f_uac2.c  | 1690 +++++--------------------
- drivers/usb/gadget/function/u_audio.c |   71 ++
- drivers/usb/gadget/function/u_uac2.h  |   49 +-
- 3 files changed, 432 insertions(+), 1378 deletions(-)
+ drivers/usb/gadget/function/f_uac2.c  | 1705 ++++++-------------------
+ drivers/usb/gadget/function/u_audio.c |   70 +
+ drivers/usb/gadget/function/u_uac2.h  |  129 +-
+ 3 files changed, 524 insertions(+), 1380 deletions(-)
 
 diff --git a/drivers/usb/gadget/function/f_uac2.c b/drivers/usb/gadget/function/f_uac2.c
-index 673258349..61ef7d021 100644
+index 673258349..68ab5c0d9 100644
 --- a/drivers/usb/gadget/function/f_uac2.c
 +++ b/drivers/usb/gadget/function/f_uac2.c
 @@ -1,6 +1,6 @@
@@ -668,10 +676,10 @@ index 673258349..61ef7d021 100644
  	(struct usb_descriptor_header *)&fs_epout_desc,
  	(struct usb_descriptor_header *)&as_iso_out_desc,
 -	(struct usb_descriptor_header *)&fs_epin_fback_desc,
- 
+-
 -	(struct usb_descriptor_header *)&std_as_in_if0_desc,
 -	(struct usb_descriptor_header *)&std_as_in_if1_desc,
--
+ 
 -	(struct usb_descriptor_header *)&as_in_hdr_desc,
 -	(struct usb_descriptor_header *)&as_in_fmt1_desc,
 -	(struct usb_descriptor_header *)&fs_epin_desc,
@@ -707,10 +715,10 @@ index 673258349..61ef7d021 100644
  	(struct usb_descriptor_header *)&hs_epout_desc,
  	(struct usb_descriptor_header *)&as_iso_out_desc,
 -	(struct usb_descriptor_header *)&hs_epin_fback_desc,
--
+ 
 -	(struct usb_descriptor_header *)&std_as_in_if0_desc,
 -	(struct usb_descriptor_header *)&std_as_in_if1_desc,
- 
+-
 -	(struct usb_descriptor_header *)&as_in_hdr_desc,
 -	(struct usb_descriptor_header *)&as_in_fmt1_desc,
 -	(struct usb_descriptor_header *)&hs_epin_desc,
@@ -723,7 +731,7 @@ index 673258349..61ef7d021 100644
  	NULL,
  };
  
-@@ -591,368 +337,109 @@ static struct usb_descriptor_header *ss_audio_desc[] = {
+@@ -591,368 +337,117 @@ static struct usb_descriptor_header *ss_audio_desc[] = {
  	(struct usb_descriptor_header *)&std_ac_if_desc,
  
  	(struct usb_descriptor_header *)&ac_hdr_desc,
@@ -751,10 +759,10 @@ index 673258349..61ef7d021 100644
  	(struct usb_descriptor_header *)&as_iso_out_desc,
 -	(struct usb_descriptor_header *)&ss_epin_fback_desc,
 -	(struct usb_descriptor_header *)&ss_epin_fback_desc_comp,
--
+ 
 -	(struct usb_descriptor_header *)&std_as_in_if0_desc,
 -	(struct usb_descriptor_header *)&std_as_in_if1_desc,
- 
+-
 -	(struct usb_descriptor_header *)&as_in_hdr_desc,
 -	(struct usb_descriptor_header *)&as_in_fmt1_desc,
 -	(struct usb_descriptor_header *)&ss_epin_desc,
@@ -841,7 +849,8 @@ index 673258349..61ef7d021 100644
 -
 -	return 0;
 -}
--
++#define UAC2_NUM_SRATES 9
+ 
 -static struct uac2_feature_unit_descriptor *build_fu_desc(int chmask)
 -{
 -	struct uac2_feature_unit_descriptor *fu_desc;
@@ -851,8 +860,7 @@ index 673258349..61ef7d021 100644
 -	fu_desc = kzalloc(fu_desc_size, GFP_KERNEL);
 -	if (!fu_desc)
 -		return NULL;
-+#define UAC2_NUM_SRATES 9
- 
+-
 -	fu_desc->bLength = fu_desc_size;
 -	fu_desc->bDescriptorType = USB_DT_CS_INTERFACE;
 +struct cntrl_ranges_lay3 {
@@ -884,7 +892,7 @@ index 673258349..61ef7d021 100644
 -static void setup_headers(struct f_uac2_opts *opts,
 -			  struct usb_descriptor_header **headers,
 -			  enum usb_device_speed speed)
-+static void send_uac2_sample_change_uevent(struct f_uac2_opts *opts)
++static void send_uac2_sample_change_uevent(const struct uac2_event *e)
  {
 -	struct usb_ss_ep_comp_descriptor *epout_desc_comp = NULL;
 -	struct usb_ss_ep_comp_descriptor *epin_desc_comp = NULL;
@@ -950,24 +958,7 @@ index 673258349..61ef7d021 100644
 -		headers[i++] = USBDHDR(ep_int_desc);
 -		if (ep_int_desc_comp)
 -			headers[i++] = USBDHDR(ep_int_desc_comp);
-+	char *envp[5] = { NULL };
-+	char *srate = NULL, *format = NULL;
-+
-+	pr_debug("%s: uac2_status %d, uac sample rate %d format %d\n",
-+		 __func__, opts->uac2_status, opts->c_srate, opts->format);
-+
-+	if (opts->uac2_status) {
-+		envp[0] = "UAC_STATE=START";
-+		srate = kasprintf(GFP_KERNEL, "UAC_SRATE=%d", opts->c_srate);
-+		envp[1] = srate;
-+		format = kasprintf(GFP_KERNEL, "UAC_FORMAT=%s",
-+				   opts->format ? "DSD" : "PCM");
-+		envp[2] = format;
-+	} else {
-+		envp[0] = "UAC_STATE=STOP";
-+		envp[1] = "UAC_SRATE=0";
-+		envp[2] = "UAC_FORMAT=UNKNOW";
- 	}
+-	}
 -
 -	if (EPOUT_EN(opts)) {
 -		headers[i++] = USBDHDR(&std_as_out_if0_desc);
@@ -985,11 +976,27 @@ index 673258349..61ef7d021 100644
 -			if (epin_fback_desc_comp)
 -				headers[i++] = USBDHDR(epin_fback_desc_comp);
 -		}
-+	if (opts->setup_changed) {
-+		opts->setup_changed = false;
-+		envp[3] = kasprintf(GFP_KERNEL, "UAC_SETUP=%s",
-+				    opts->setup ? "TRUE" : "FALSE");
++	char *envp[5] = { NULL };
++	char *srate = NULL, *format = NULL;
++
++	pr_debug("%s: start %d, uac sample rate %d format %d\n",
++		 __func__, e->start, e->srate, e->format);
++
++	if (e->start) {
++		envp[0] = "UAC_STATE=START";
++		srate = kasprintf(GFP_KERNEL, "UAC_SRATE=%d", e->srate);
++		envp[1] = srate;
++		format = kasprintf(GFP_KERNEL, "UAC_FORMAT=%s",
++				   e->format ? "DSD" : "PCM");
++		envp[2] = format;
++	} else {
++		envp[0] = "UAC_STATE=STOP";
++		envp[1] = "UAC_SRATE=0";
++		envp[2] = "UAC_FORMAT=UNKNOW";
  	}
++	if (e->setup >= 0)
++		envp[3] = kasprintf(GFP_KERNEL, "UAC_SETUP=%s",
++				    e->setup ? "TRUE" : "FALSE");
  
 -	if (EPIN_EN(opts)) {
 -		headers[i++] = USBDHDR(&std_as_in_if0_desc);
@@ -1056,8 +1063,7 @@ index 673258349..61ef7d021 100644
 -
 -	as_out_hdr_desc.bTerminalLink = usb_out_it_desc.bTerminalID;
 -	as_in_hdr_desc.bTerminalLink = usb_in_ot_desc.bTerminalID;
-+	struct f_uac2_opts *opts = container_of(work, struct f_uac2_opts, work);
- 
+-
 -	iad_desc.bInterfaceCount = 1;
 -	ac_hdr_desc.wTotalLength = cpu_to_le16(sizeof(ac_hdr_desc));
 -
@@ -1086,12 +1092,26 @@ index 673258349..61ef7d021 100644
 -		len += sizeof(io_out_ot_desc);
 -		ac_hdr_desc.wTotalLength = cpu_to_le16(len);
 -		iad_desc.bInterfaceCount++;
--	}
++	struct f_uac2_opts *opts = container_of(work, struct f_uac2_opts, work);
++	struct uac2_event e;
++	unsigned long flags;
++
++	for (;;) {
++		spin_lock_irqsave(&opts->evq_lock, flags);
++		if (!opts->evq_len) {
++			spin_unlock_irqrestore(&opts->evq_lock, flags);
++			break;
++		}
++		e = opts->evq[opts->evq_head];
++		opts->evq_head = (opts->evq_head + 1) % ARRAY_SIZE(opts->evq);
++		opts->evq_len--;
++		spin_unlock_irqrestore(&opts->evq_lock, flags);
++		send_uac2_sample_change_uevent(&e);
+ 	}
 -
 -	setup_headers(opts, fs_audio_desc, USB_SPEED_FULL);
 -	setup_headers(opts, hs_audio_desc, USB_SPEED_HIGH);
 -	setup_headers(opts, ss_audio_desc, USB_SPEED_SUPER);
-+	send_uac2_sample_change_uevent(opts);
  }
  
 -static int afunc_validate_opts(struct g_audio *agdev, struct device *dev)
@@ -1121,10 +1141,7 @@ index 673258349..61ef7d021 100644
 -	} else if (!opts->c_srate) {
 -		dev_err(dev, "Error: incorrect capture sampling rate\n");
 -		return -EINVAL;
-+	if (opts->uac2_status) {
-+		opts->uac2_status = false;
-+		queue_work(system_wq, &opts->work);
- 	}
+-	}
 -
 -	if (opts->p_volume_max <= opts->p_volume_min) {
 -		dev_err(dev, "Error: incorrect playback volume max/min\n");
@@ -1149,10 +1166,11 @@ index 673258349..61ef7d021 100644
 -	}
 -
 -	return 0;
++	uac2_queue_event(opts, false);
  }
  
  static int
-@@ -967,371 +454,95 @@ afunc_bind(struct usb_configuration *cfg, struct usb_function *fn)
+@@ -967,371 +462,95 @@ afunc_bind(struct usb_configuration *cfg, struct usb_function *fn)
  	struct usb_string *us;
  	int ret;
  
@@ -1397,8 +1415,9 @@ index 673258349..61ef7d021 100644
 -				goto err_free_fu;
 -			}
 -		}
--	}
--
++		return -ENODEV;
+ 	}
+ 
 -	if (EPIN_EN(uac2_opts)) {
 -		agdev->in_ep = usb_ep_autoconfig(gadget, &fs_epin_desc);
 -		if (!agdev->in_ep) {
@@ -1406,9 +1425,8 @@ index 673258349..61ef7d021 100644
 -			ret = -ENODEV;
 -			goto err_free_fu;
 -		}
-+		return -ENODEV;
- 	}
- 
+-	}
+-
 -	agdev->in_ep_maxpsize = max_t(u16,
 -				le16_to_cpu(fs_epin_desc.wMaxPacketSize),
 -				le16_to_cpu(hs_epin_desc.wMaxPacketSize));
@@ -1567,7 +1585,7 @@ index 673258349..61ef7d021 100644
  	return ret;
  }
  
-@@ -1341,52 +552,54 @@ afunc_set_alt(struct usb_function *fn, unsigned intf, unsigned alt)
+@@ -1341,52 +560,54 @@ afunc_set_alt(struct usb_function *fn, unsigned intf, unsigned alt)
  	struct usb_composite_dev *cdev = fn->config->cdev;
  	struct f_uac2 *uac2 = func_to_uac2(fn);
  	struct g_audio *agdev = func_to_g_audio(fn);
@@ -1651,7 +1669,7 @@ index 673258349..61ef7d021 100644
  	return ret;
  }
  
-@@ -1414,13 +627,13 @@ static void
+@@ -1414,13 +635,13 @@ static void
  afunc_disable(struct usb_function *fn)
  {
  	struct f_uac2 *uac2 = func_to_uac2(fn);
@@ -1669,7 +1687,7 @@ index 673258349..61ef7d021 100644
  }
  
  static int
-@@ -1435,66 +648,21 @@ in_rq_cur(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+@@ -1435,66 +656,21 @@ in_rq_cur(struct usb_function *fn, const struct usb_ctrlrequest *cr)
  	u8 entity_id = (w_index >> 8) & 0xff;
  	u8 control_selector = w_value >> 8;
  	int value = -EOPNOTSUPP;
@@ -1747,7 +1765,7 @@ index 673258349..61ef7d021 100644
  	}
  
  	return value;
-@@ -1505,77 +673,26 @@ in_rq_range(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+@@ -1505,77 +681,26 @@ in_rq_range(struct usb_function *fn, const struct usb_ctrlrequest *cr)
  {
  	struct usb_request *req = fn->config->cdev->req;
  	struct g_audio *agdev = func_to_g_audio(fn);
@@ -1837,7 +1855,7 @@ index 673258349..61ef7d021 100644
  	}
  
  	return value;
-@@ -1592,82 +709,20 @@ ac_rq_in(struct usb_function *fn, const struct usb_ctrlrequest *cr)
+@@ -1592,82 +717,20 @@ ac_rq_in(struct usb_function *fn, const struct usb_ctrlrequest *cr)
  		return -EOPNOTSUPP;
  }
  
@@ -1926,7 +1944,7 @@ index 673258349..61ef7d021 100644
  	return -EOPNOTSUPP;
  }
  
-@@ -1743,15 +798,7 @@ static struct configfs_item_operations f_uac2_item_ops = {
+@@ -1743,15 +806,7 @@ static struct configfs_item_operations f_uac2_item_ops = {
  	.release	= f_uac2_attr_release,
  };
  
@@ -1943,7 +1961,7 @@ index 673258349..61ef7d021 100644
  static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
  					 char *page)			\
  {									\
-@@ -1759,7 +806,7 @@ static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
+@@ -1759,7 +814,7 @@ static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
  	int result;							\
  									\
  	mutex_lock(&opts->lock);					\
@@ -1952,7 +1970,7 @@ index 673258349..61ef7d021 100644
  	mutex_unlock(&opts->lock);					\
  									\
  	return result;							\
-@@ -1770,7 +817,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
+@@ -1770,7 +825,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
  {									\
  	struct f_uac2_opts *opts = to_f_uac2_opts(item);		\
  	int ret;							\
@@ -1961,7 +1979,7 @@ index 673258349..61ef7d021 100644
  									\
  	mutex_lock(&opts->lock);					\
  	if (opts->refcnt) {						\
-@@ -1778,7 +825,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
+@@ -1778,7 +833,7 @@ static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
  		goto end;						\
  	}								\
  									\
@@ -1970,7 +1988,7 @@ index 673258349..61ef7d021 100644
  	if (ret)							\
  		goto end;						\
  									\
-@@ -1792,83 +839,49 @@ end:									\
+@@ -1792,83 +847,49 @@ end:									\
  									\
  CONFIGFS_ATTR(f_uac2_opts_, name)
  
@@ -2096,7 +2114,7 @@ index 673258349..61ef7d021 100644
  
  static struct configfs_attribute *f_uac2_attrs[] = {
  	&f_uac2_opts_attr_p_chmask,
-@@ -1877,22 +890,8 @@ static struct configfs_attribute *f_uac2_attrs[] = {
+@@ -1877,22 +898,8 @@ static struct configfs_attribute *f_uac2_attrs[] = {
  	&f_uac2_opts_attr_c_chmask,
  	&f_uac2_opts_attr_c_srate,
  	&f_uac2_opts_attr_c_ssize,
@@ -2120,11 +2138,12 @@ index 673258349..61ef7d021 100644
  	NULL,
  };
  
-@@ -1907,11 +906,14 @@ static void afunc_free_inst(struct usb_function_instance *f)
+@@ -1907,11 +914,15 @@ static void afunc_free_inst(struct usb_function_instance *f)
  	struct f_uac2_opts *opts;
  
  	opts = container_of(f, struct f_uac2_opts, func_inst);
-+	cancel_work_sync(&opts->work);
++	/* send what is still queued (the STOP of unbind) instead of dropping it */
++	flush_work(&opts->work);
 +	kfree(opts->product_name);
  	kfree(opts);
  }
@@ -2135,7 +2154,7 @@ index 673258349..61ef7d021 100644
  	struct f_uac2_opts *opts;
  
  	opts = kzalloc(sizeof(*opts), GFP_KERNEL);
-@@ -1924,28 +926,22 @@ static struct usb_function_instance *afunc_alloc_inst(void)
+@@ -1924,28 +935,24 @@ static struct usb_function_instance *afunc_alloc_inst(void)
  	config_group_init_type_name(&opts->func_inst.group, "",
  				    &f_uac2_func_type);
  
@@ -2169,13 +2188,15 @@ index 673258349..61ef7d021 100644
 +		uac2_device_registered = true;
 +	}
 +	INIT_WORK(&opts->work, uac2_sendevent_work);
++	spin_lock_init(&opts->evq_lock);
++	opts->evq_setup = -1;
  
 -	opts->req_number = UAC2_DEF_REQ_NUM;
 -	opts->fb_max = UAC2_DEF_FB_MAX;
  	return &opts->func_inst;
  }
  
-@@ -1956,6 +952,7 @@ static void afunc_free(struct usb_function *f)
+@@ -1956,6 +963,7 @@ static void afunc_free(struct usb_function *f)
  
  	agdev = func_to_g_audio(f);
  	opts = container_of(f->fi, struct f_uac2_opts, func_inst);
@@ -2183,7 +2204,7 @@ index 673258349..61ef7d021 100644
  	kfree(agdev);
  	mutex_lock(&opts->lock);
  	--opts->refcnt;
-@@ -1965,16 +962,15 @@ static void afunc_free(struct usb_function *f)
+@@ -1965,16 +973,15 @@ static void afunc_free(struct usb_function *f)
  static void afunc_unbind(struct usb_configuration *c, struct usb_function *f)
  {
  	struct g_audio *agdev = func_to_g_audio(f);
@@ -2205,7 +2226,7 @@ index 673258349..61ef7d021 100644
  
  static struct usb_function *afunc_alloc(struct usb_function_instance *fi)
 diff --git a/drivers/usb/gadget/function/u_audio.c b/drivers/usb/gadget/function/u_audio.c
-index f815bd2b9..8014552e8 100644
+index f815bd2b9..3eb361977 100644
 --- a/drivers/usb/gadget/function/u_audio.c
 +++ b/drivers/usb/gadget/function/u_audio.c
 @@ -22,6 +22,7 @@
@@ -2226,7 +2247,7 @@ index f815bd2b9..8014552e8 100644
  };
  
  static const struct snd_pcm_hardware uac_pcm_hardware = {
-@@ -144,6 +148,65 @@ static void u_audio_set_fback_frequency(enum usb_device_speed speed,
+@@ -144,6 +148,64 @@ static void u_audio_set_fback_frequency(enum usb_device_speed speed,
  	*(__le32 *)buf = cpu_to_le32(ff);
  }
  
@@ -2285,14 +2306,13 @@ index f815bd2b9..8014552e8 100644
 +	opts->c_srate = srate;
 +	pr_err("%s: req->actual = %d params->c_srate=%d\n", __func__,
 +	       req->actual, audio_dev->params.c_srate);
-+	opts->uac2_status = true;
-+	queue_work(system_wq, &opts->work);
++	uac2_queue_event(opts, true);
 +}
 +
  static void u_audio_iso_complete(struct usb_ep *ep, struct usb_request *req)
  {
  	unsigned int pending;
-@@ -171,6 +234,9 @@ static void u_audio_iso_complete(struct usb_ep *ep, struct usb_request *req)
+@@ -171,6 +233,9 @@ static void u_audio_iso_complete(struct usb_ep *ep, struct usb_request *req)
  		pr_debug("%s: iso_complete status(%d) %d/%d\n",
  			__func__, status, req->actual, req->length);
  
@@ -2302,7 +2322,7 @@ index f815bd2b9..8014552e8 100644
  	substream = prm->ss;
  
  	/* Do nothing if ALSA isn't active */
-@@ -493,6 +559,11 @@ int u_audio_start_capture(struct g_audio *audio_dev)
+@@ -493,6 +558,11 @@ int u_audio_start_capture(struct g_audio *audio_dev)
  		return ret;
  	}
  
@@ -2315,13 +2335,14 @@ index f815bd2b9..8014552e8 100644
  		if (!prm->reqs[i]) {
  			req = usb_ep_alloc_request(ep, GFP_ATOMIC);
 diff --git a/drivers/usb/gadget/function/u_uac2.h b/drivers/usb/gadget/function/u_uac2.h
-index a73b35774..f239fb4d2 100644
+index a73b35774..a99a75aa6 100644
 --- a/drivers/usb/gadget/function/u_uac2.h
 +++ b/drivers/usb/gadget/function/u_uac2.h
-@@ -14,24 +14,13 @@
+@@ -14,24 +14,14 @@
  #define U_UAC2_H
  
  #include <linux/usb/composite.h>
++#include <linux/spinlock.h>
 +#include <linux/workqueue.h>
  
 -#define UAC2_DEF_PCHMASK 0x3
@@ -2348,7 +2369,7 @@ index a73b35774..f239fb4d2 100644
  
  struct f_uac2_opts {
  	struct usb_function_instance	func_inst;
-@@ -41,26 +30,24 @@ struct f_uac2_opts {
+@@ -41,26 +31,103 @@ struct f_uac2_opts {
  	int				c_chmask;
  	int				c_srate;
  	int				c_ssize;
@@ -2375,8 +2396,17 @@ index a73b35774..f239fb4d2 100644
 +
 +	/* set when capture starts; cleared once the rate is known */
 +	bool			srate_have_update;
-+	/* sends the USB DAC change uevent */
++	/* sends the USB DAC change uevents, in order, from evq */
 +	struct work_struct		work;
++	spinlock_t			evq_lock;
++	struct uac2_event {
++		bool	start;		/* UAC_STATE=START, else STOP */
++		int	srate;
++		int	format;
++		int	setup;		/* UAC_SETUP value, -1: not changed */
++	}				evq[8];
++	unsigned int			evq_head, evq_len;
++	int				evq_setup;	/* from a dropped event, for the next one */
 +	int				format;		/* 0: PCM or DoP, 1: native DSD */
 +	bool			uac2_status;	/* streaming reported */
 +	bool			setup_changed;
@@ -2386,6 +2416,76 @@ index a73b35774..f239fb4d2 100644
  
 +struct g_audio;
 +struct f_uac2_opts *g_audio_to_uac2_opts(struct g_audio *agdev);
++
++#define UAC2_EVQ(o, i) ((o)->evq[((o)->evq_head + (i)) % ARRAY_SIZE((o)->evq)])
++
++/*
++ * FiiO: the service is not reading and the queue is full. Drop the oldest
++ * START that is still unsent together with its STOP: the service never
++ * hears of that stream at all. A STOP whose START was already sent is never
++ * dropped, so START and STOP keep alternating. Without such a pair the
++ * oldest unsent START goes. A UAC_SETUP change of a dropped event moves to
++ * the next event. Called with evq_lock held.
++ */
++static inline void uac2_evq_make_room(struct f_uac2_opts *opts)
++{
++	unsigned int i, n = 1, j;
++
++	for (i = 0; i + 1 < opts->evq_len; i++)
++		if (UAC2_EVQ(opts, i).start && !UAC2_EVQ(opts, i + 1).start) {
++			n = 2;
++			break;
++		}
++	if (n == 1)
++		for (i = 0; i < opts->evq_len && !UAC2_EVQ(opts, i).start; i++)
++			;
++	if (i >= opts->evq_len)	/* only STOPs: cannot happen, keep the newest */
++		i = opts->evq_len - 1, n = 1;
++	for (j = i; j < i + n; j++)
++		if (UAC2_EVQ(opts, j).setup >= 0)
++			opts->evq_setup = UAC2_EVQ(opts, j).setup;
++	for (j = i; j + n < opts->evq_len; j++)
++		UAC2_EVQ(opts, j) = UAC2_EVQ(opts, j + n);
++	opts->evq_len -= n;
++	if (opts->evq_setup >= 0 && i < opts->evq_len && UAC2_EVQ(opts, i).setup < 0) {
++		UAC2_EVQ(opts, i).setup = opts->evq_setup;
++		opts->evq_setup = -1;
++	}
++}
++
++/*
++ * FiiO: queue a START or STOP uevent with the rate and format of this
++ * moment. Each event is kept until the work sends it, so a STOP followed
++ * quickly by the next stream's START is not merged into one event (the work
++ * used to read the live state when it ran). Safe in interrupt context.
++ */
++static inline void uac2_queue_event(struct f_uac2_opts *opts, bool start)
++{
++	struct uac2_event *e;
++	unsigned long flags;
++
++	spin_lock_irqsave(&opts->evq_lock, flags);
++	if (!start && !opts->uac2_status) {
++		/* STOP only after a START */
++		spin_unlock_irqrestore(&opts->evq_lock, flags);
++		return;
++	}
++	if (opts->evq_len == ARRAY_SIZE(opts->evq))
++		uac2_evq_make_room(opts);
++	e = &opts->evq[(opts->evq_head + opts->evq_len++) % ARRAY_SIZE(opts->evq)];
++	e->start = start;
++	e->srate = opts->c_srate;
++	e->format = opts->format;
++	e->setup = opts->evq_setup;
++	opts->evq_setup = -1;
++	if (opts->setup_changed) {
++		opts->setup_changed = false;
++		e->setup = opts->setup;
++	}
++	opts->uac2_status = start;
++	spin_unlock_irqrestore(&opts->evq_lock, flags);
++	queue_work(system_wq, &opts->work);
++}
 +
  #endif
 -- 

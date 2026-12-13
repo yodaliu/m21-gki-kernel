@@ -8,8 +8,11 @@
 #
 # Exit codes: 0 = done, 2 = config changed (review config/m21.config.new), 1 = error/conflict.
 # After a conflict: resolve it in $SRC, 'git am --continue', then run the script again with the same
-# <ref>: it keeps the branch m21-<new sha> and continues after the patches already on it (each one is
-# checked by subject). RESTART=1 drops that branch and starts again from the new base.
+# <ref>: it keeps the branch m21-<new sha> and continues after the patches already on it. A resume is
+# only allowed for the same run: the new base and the SHA-256 of every input patch are recorded in
+# <git dir>/m21-update-upstream when the branch is created, and must still match. An existing branch
+# without that record, or with another base or patch set, stops the script; RESTART=1 drops the branch
+# and starts again from the new base.
 # After success: scripts/build.sh, scripts/verify-all-modules.py, boot test, then commit this repo.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -48,12 +51,19 @@ echo "new version:  $VER, KMI generation $NEWKMI"
 
 # 3. replay the patches on the new base
 BR=m21-${NEW:0:12}
+STATE=$(git -C "$SRC" rev-parse --absolute-git-dir)/m21-update-upstream
+want_state() { echo "base $NEW $BR"; (cd "$ROOT/patches" && sha256sum -- *.patch); }
 if [ "${RESTART:-}" != 1 ] && git -C "$SRC" rev-parse -q --verify "refs/heads/$BR" >/dev/null; then
+  # only resume the run that created the branch: same base, same patch files (a patch with the same
+  # subject but other content must not count as applied)
+  [ -f "$STATE" ] || die "$BR exists but was not started by this script run (no $STATE); RESTART=1 rebuilds it"
+  cmp -s "$STATE" <(want_state) || die "$BR was started from another base or patch set (see $STATE); RESTART=1 rebuilds it"
   git -C "$SRC" switch -q "$BR"
   git -C "$SRC" merge-base --is-ancestor "$NEW" HEAD || die "$BR does not start at $NEW (RESTART=1 rebuilds it)"
   echo "continuing on the existing branch $BR (RESTART=1 starts again from $NEW)"
 else
   git -C "$SRC" switch -q -C "$BR" "$NEW"
+  want_state > "$STATE"
 fi
 mapfile -t DONE < <(git -C "$SRC" log --reverse --format=%s "$NEW..HEAD")
 i=0
@@ -67,13 +77,17 @@ for p in "$ROOT"/patches/*.patch; do
   echo "applied: $(basename "$p")"; i=$((i + 1))
 done
 [ $i -ge ${#DONE[@]} ] || die "$BR has ${#DONE[@]} commits on top of $NEW but there are only $i patches"
-rm -f "$ROOT"/patches/*.patch
-git -C "$SRC" format-patch -q --zero-commit --no-signature "$NEW..HEAD" -o "$ROOT/patches"
+# write the new series next to the old one; it replaces patches/ only once the config step below passed,
+# so a failure leaves patches/, UPSTREAM and the resume record as they were (re-run with the same <ref>)
+T=$(mktemp -d); NP=$(mktemp -d "$ROOT/patches.new.XXXXXX"); trap 'rm -rf "$T" "$NP"' EXIT
+git -C "$SRC" format-patch -q --zero-commit --no-signature "$NEW..HEAD" -o "$NP"
+n_new=$(find "$NP" -name '*.patch' | wc -l)
+[ "$n_new" = "$i" ] || die "format-patch wrote $n_new patches, expected $i"
 
 # 4. config: carry config/m21.config forward with olddefconfig and report any change
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 cp "$ROOT/config/m21.config" "$T/.config"
-make -s -C "$SRC" O="$T" ARCH=arm64 LLVM=1 BRANCH="$UPSTREAM_BRANCH" KMI_GENERATION="$KMI_GENERATION" olddefconfig >/dev/null
+make -s -C "$SRC" O="$T" ARCH=arm64 LLVM=1 BRANCH="$UPSTREAM_BRANCH" KMI_GENERATION="$KMI_GENERATION" olddefconfig >/dev/null \
+  || die "olddefconfig failed on $BR; patches/ and UPSTREAM are unchanged: fix it and re-run with ref $NEW"
 sed -i '/^# Linux\/arm64 .* Kernel Configuration/d' "$T/.config"
 cfgchange=0
 if ! diff -q <(grep '^CONFIG_\|^# CONFIG_' "$ROOT/config/m21.config") <(grep '^CONFIG_\|^# CONFIG_' "$T/.config") >/dev/null; then
@@ -83,9 +97,11 @@ if ! diff -q <(grep '^CONFIG_\|^# CONFIG_' "$ROOT/config/m21.config") <(grep '^C
 fi
 grep -qx 'CONFIG_I2C_GPIO=y' "$T/.config" || die "CONFIG_I2C_GPIO=y got lost (required on M21)"
 
-# 5. record the new base
+# 5. the new series and base, then the resume record (the run is complete)
+rm -f "$ROOT"/patches/*.patch; mv "$NP"/*.patch "$ROOT/patches/"
 sed -i -e "s|^UPSTREAM_REF=.*|UPSTREAM_REF=$REF|" -e "s|^UPSTREAM_COMMIT=.*|UPSTREAM_COMMIT=$NEW|" \
        -e "s|^UPSTREAM_VERSION=.*|UPSTREAM_VERSION=$VER|" "$ROOT/UPSTREAM"
+rm -f "$STATE"
 echo "UPSTREAM updated; patches regenerated; source tree on branch $BR"
 if [ $cfgchange = 1 ]; then
   if [ "$ACCEPT" = --accept-config ]; then cp "$T/.config" "$ROOT/config/m21.config"; echo "config/m21.config updated"
