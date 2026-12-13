@@ -253,7 +253,7 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 | fiio-charger-manager | `send_charge_type_store` 送出 `USB_PLUG=ON` 前先記錄插入狀態，避免重複通知 | `fiio-modules/power/` | 50/53：`send_charge_type_store` 相同；其餘差異和 1.1.0 相同（標頭位移，以及 BUGS.md 的修正） |
 | fiio_gpio_key | 多了三則按鍵事件 log | `fiio-modules/input/keyboard/` | 8/9：只差 BUGS.md 修正的 remove |
 | goodix_gt9xx_ts | I2C 讀寫、doze、手勢的錯誤訊息改成限速並帶更多資訊；suspend/resume 檢查 irq wake 的回傳值 | `fiio-modules/input/touchscreen/goodix_gt9xx_v281_fiio/` | 73/78：BUGS.md 的修正，加上 1.1.0 已知的 `gtp_get_fw_info` |
-| hynitron_touch | 註冊 HOLD 開關通知（`notifier_sw_hold`）：鎖住時放開所有觸點和按鍵、丟棄觸控回報；suspend 放開觸點時加鎖 | `fiio-modules/input/touchscreen/hynitron_cst/` | 198/221（1.1.0 時 196/220）：其餘差異和 1.1.0 相同 |
+| hynitron_touch | 註冊 HOLD 開關通知（`notifier_sw_hold`）：鎖住時放開所有觸點和按鍵、丟棄觸控回報；suspend 放開觸點時加鎖 | `fiio-modules/input/touchscreen/hynitron_cst/` | 196/221（1.1.0 時 196/220）：其餘差異和 1.1.0 相同，加上 BUGS.md 第 13 項的 remove 修正 |
 
 完整結果在 `results/fw-1.1.1.txt`。1.1.1 的 kernel 還改了 FiiO 自己加的 USB 音訊 gadget 程式（`u_audio_iso_complete`），ACK 沒有這段，見 main 的指南 2.4 節。
 

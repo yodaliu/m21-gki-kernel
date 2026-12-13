@@ -107,6 +107,16 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 
 **已修正（`1c4878d`）**：三個屬性改成 `0444`。修正後讀取的值不變。
 
+## 13. 解除綁定時的資源清理（gw-fpga、fiio_sw_hold、hynitron_touch）
+
+靜態審查找到的，只在解除綁定或 probe 中途失敗時才會出現；上機沒有測過解除綁定。
+
+- **gw-fpga**：probe 沒有設定 SPI drvdata，remove 卻用 `spi_get_drvdata()` 取 FPGA manager，解除綁定時會解參考空指標；remove 還取消一個從未註冊的 regulator notifier，也沒有停止會自行重排的韌體名稱延遲工作、更新韌體工作和它的工作佇列；probe 失敗時不釋放記憶體。
+- **fiio_sw_hold**：remove 只取消 notifier 和 sysfs 屬性，IRQ、兩個延遲工作、GPIO 和配置的狀態都留著，模組卸載後 IRQ 可能跳進已卸載的程式碼；probe 失敗時對 devm 管理的 input device 再呼叫一次 `input_unregister_device()`，也沒有清掉全域指標。導出的 `report_sw_hold_key_check()` 在驅動不存在時會解參考空指標。
+- **hynitron_touch**：IRQ thread 會 `flush_workqueue()`，但 remove 先銷毀工作佇列才 `free_irq()`；IRQ 申請失敗時 remove 也會釋放沒申請到的 IRQ。M21 測試機是 goodix 觸控，hynitron 每次開機都會在偵測晶片時失敗並走 remove，但那時還沒申請 IRQ。
+
+**已修正**：gw-fpga 在 manager 註冊成功後設定 drvdata，remove 依序停止 notifier、sysfs 和 manager，再同步取消兩個工作、銷毀工作佇列，最後釋放；probe 失敗時釋放已配置的資源。fiio_sw_hold 的 remove 依序停止 notifier、sysfs、IRQ，再同步取消兩個工作、釋放 GPIO 和狀態，並清掉全域指標；導出函式會先檢查驅動是否存在。hynitron_touch 記錄 IRQ 是否申請成功，remove 先釋放 IRQ，再取消所有工作並銷毀佇列。三個模組的函式大小因此和原廠不同（結果見 `results/fw-1.1.1.txt` 與 README）。
+
 ## 修正後的上機實測
 
 修正版（`236abe0`）寫入 M21 測試：

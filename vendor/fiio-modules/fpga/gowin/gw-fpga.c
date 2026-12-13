@@ -962,10 +962,12 @@ static int gw_spi_probe(struct spi_device *spi)
 		dev_err(dev, "%s: Failed to allocate memory for fpga pdata.\n", __func__);
 		return -ENOMEM;
 	}
+	pdata->fpga_cs = -EINVAL;
 
 	fpga_device = kzalloc(sizeof(*fpga_device), GFP_KERNEL);
 	if (!fpga_device) {
 		dev_err(dev, "%s: Failed to allocate memory for fpga device\n", __func__);
+		kfree(pdata);
 		return -ENOMEM;
 	}
 
@@ -1000,18 +1002,28 @@ static int gw_spi_probe(struct spi_device *spi)
 	fpga_mgr = devm_fpga_mgr_create(dev, "GW Slave Serial FPGA Manager", &fpga_mgr_ops, fpga_device);
 	if (!fpga_mgr) {
 		pr_err("gw_spi_probe GW Slave Serial FPGA Manager error.\n");
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err_free;
 	}
-	fpga_mgr_register(fpga_mgr);
-
+	/* the update work runs from sysfs, so the queue exists before the manager and attributes */
 	pdata->update_fw_wq = alloc_ordered_workqueue("update_fw_wq", WQ_HIGHPRI);
 	if (!pdata->update_fw_wq) {
 		printk(KERN_ERR "%s: cread  update_fw_wq failed\n", __func__);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err_free;
 	}
+	INIT_WORK(&pdata->update_fw_work, update_fw_work_func);
+	INIT_DELAYED_WORK(&pdata->firmware_name_delay_work, firmware_name_delay_func);
+
+	ret = fpga_mgr_register(fpga_mgr);
+	if (ret) {
+		dev_err(dev, "fpga_mgr_register failed: %d\n", ret);
+		goto err_wq;
+	}
+	/* gw_spi_remove() finds everything through the manager */
+	spi_set_drvdata(spi, fpga_mgr);
 
 	pdata->fiio_control_fpga_config_notifier.notifier_call = fiio_control_fpga_ctrl_notifier_cb;
-	INIT_WORK(&pdata->update_fw_work, update_fw_work_func);
 	fiio_register_client(notifier_fpga, &pdata->fiio_control_fpga_config_notifier);
 
 	ret = fiio_device_attribute_register(fpga_device_attrs, ARRAY_SIZE(fpga_device_attrs));
@@ -1032,7 +1044,6 @@ static int gw_spi_probe(struct spi_device *spi)
 		}
 	}
 
-	INIT_DELAYED_WORK(&pdata->firmware_name_delay_work, firmware_name_delay_func);
 	schedule_delayed_work(&pdata->firmware_name_delay_work, msecs_to_jiffies(10000));
 
 	pr_err("[%s] exit ... \n", __func__);
@@ -1041,6 +1052,16 @@ static int gw_spi_probe(struct spi_device *spi)
 	(void)fpga_pinctrl;
 	(void)fw;
 	return 0;
+
+err_wq:
+	destroy_workqueue(pdata->update_fw_wq);
+err_free:
+	if (gpio_is_valid(pdata->fpga_cs))
+		gpio_free(pdata->fpga_cs);
+	g_fpga_device = NULL;
+	kfree(fpga_device);
+	kfree(pdata);
+	return ret;
 }
 
 static int gw_spi_remove(struct spi_device *spi)
@@ -1051,21 +1072,26 @@ static int gw_spi_remove(struct spi_device *spi)
 
 	pr_err("[%s] enter ... \n", __func__);
 
+	/*
+	 * Stop every source of new work first (notifier, sysfs, FPGA manager),
+	 * then the work itself (the name lookup re-arms itself; cancel_*_sync
+	 * handles that), then free. No regulator notifier is ever registered.
+	 */
 	fiio_unregister_client(notifier_fpga, &pdata->fiio_control_fpga_config_notifier);
-	regulator_unregister_notifier(pdata->fpga_reg, &pdata->fpga_reg_notifier);
-	fpga_mgr_unregister(mgr);
 	fiio_device_attribute_unregister(fpga_device_attrs);
+	fpga_mgr_unregister(mgr);
+	cancel_delayed_work_sync(&pdata->firmware_name_delay_work);
+	cancel_work_sync(&pdata->update_fw_work);
+	destroy_workqueue(pdata->update_fw_wq);
+	spi_set_drvdata(spi, NULL);
+	g_fpga_device = NULL;
 
-	if (pdata->firmware_buffer)
-		kfree(pdata->firmware_buffer);
-	if (pdata->firmware_buffer_dma)
-		kfree(pdata->firmware_buffer_dma);
-	if (pdata->fpga_cs >= 0)
+	kfree(pdata->firmware_buffer);
+	kfree(pdata->firmware_buffer_dma);
+	if (gpio_is_valid(pdata->fpga_cs))
 		gpio_free(pdata->fpga_cs);
-	if (fpga_device)
-		kfree(fpga_device);
-	if (pdata)
-		kfree(pdata);
+	kfree(fpga_device);
+	kfree(pdata);
 
 	return 0;
 }

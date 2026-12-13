@@ -80,8 +80,11 @@ void report_sw_hold_key_check(void)
 {
 	char buf[25] = "SW_HOLD_KEY_CHECK=1";
 	char *envp[2] = { buf, NULL };
+	struct sw_hold *sw_hold = READ_ONCE(g_sw_hold);
 
-	kobject_uevent_env(&g_sw_hold->dev->kobj, KOBJ_CHANGE, envp);
+	if (!sw_hold)	/* not probed, or removed */
+		return;
+	kobject_uevent_env(&sw_hold->dev->kobj, KOBJ_CHANGE, envp);
 }
 EXPORT_SYMBOL_GPL(report_sw_hold_key_check);
 
@@ -328,11 +331,14 @@ static int sw_hold_probe(struct platform_device *pdev)
 ATTR_FAILED:
 	fiio_device_attribute_unregister(sw_hold_attrs);
 	free_irq(gpio_to_irq(sw_hold->gpio), sw_hold);
+	cancel_delayed_work_sync(&sw_hold->report_work);
+	cancel_delayed_work_sync(&sw_hold->notify_work);
 IRQ_REGISTER_FAILED:
 	gpio_free(sw_hold->gpio);
 GPIO_INIT_FAILED:
-	input_unregister_device(sw_hold->input_dev);
+	/* the input device is devm-managed: released with the failed probe */
 INPUT_DEV_FAILED:
+	WRITE_ONCE(g_sw_hold, NULL);
 	kfree(sw_hold);
 	return ret;
 }
@@ -341,8 +347,16 @@ static int sw_hold_remove(struct platform_device *pdev)
 {
 	struct sw_hold *sw_hold = platform_get_drvdata(pdev);
 
+	/* sources first (notifier, sysfs, IRQ), then the work they queue, then the state */
 	fiio_unregister_client(notifier_monitor, &sw_hold->fiio_system_status_notifier);
 	fiio_device_attribute_unregister(sw_hold_attrs);
+	free_irq(gpio_to_irq(sw_hold->gpio), sw_hold);
+	cancel_delayed_work_sync(&sw_hold->report_work);
+	cancel_delayed_work_sync(&sw_hold->notify_work);
+	gpio_free(sw_hold->gpio);
+	WRITE_ONCE(g_sw_hold, NULL);
+	kfree(sw_hold);
+	/* the input device is devm-managed and goes away after remove */
 	return 0;
 }
 

@@ -238,6 +238,7 @@ struct hyn_ts_data {
     struct input_dev  *input_dev;
     struct workqueue_struct *hyn_workqueue;
     int gpio_irq;
+    int irq_requested;	/* request_threaded_irq() succeeded */
     int esd_fail_cnt;
     u32 esd_last_value;
     int esd_block_cnt;

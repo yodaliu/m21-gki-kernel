@@ -217,7 +217,7 @@ The load sequence is described in section 2.2 of [../docs/M21-Kernel-Guide_EN.md
 | fiio-charger-manager | `send_charge_type_store` records the plug state before sending `USB_PLUG=ON`, so the event is not sent twice | `fiio-modules/power/` | 50/53: `send_charge_type_store` matches; the rest as in 1.1.0 (header offsets, BUGS_EN.md fixes) |
 | fiio_gpio_key | Three more key-event log lines | `fiio-modules/input/keyboard/` | 8/9: only remove, which carries a BUGS_EN.md fix |
 | goodix_gt9xx_ts | I2C, doze and gesture errors are rate-limited and say more; suspend/resume check the irq wake return value | `fiio-modules/input/touchscreen/goodix_gt9xx_v281_fiio/` | 73/78: BUGS_EN.md fixes plus the known `gtp_get_fw_info` difference |
-| hynitron_touch | Registers for the HOLD switch (`notifier_sw_hold`): while held, all touches and keys are released and touch reports are dropped; suspend releases touches under the report lock | `fiio-modules/input/touchscreen/hynitron_cst/` | 198/221 (196/220 in 1.1.0): the rest as in 1.1.0 |
+| hynitron_touch | Registers for the HOLD switch (`notifier_sw_hold`): while held, all touches and keys are released and touch reports are dropped; suspend releases touches under the report lock | `fiio-modules/input/touchscreen/hynitron_cst/` | 196/221 (196/220 in 1.1.0): the rest as in 1.1.0, plus the remove fix of BUGS.md item 13 |
 
 Full results: `results/fw-1.1.1.txt`. The 1.1.1 kernel also changes FiiO's own USB audio gadget code (`u_audio_iso_complete`), which ACK does not have; see section 2.4 of the guide on main.
 

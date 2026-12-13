@@ -786,6 +786,7 @@ static int hyn_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
         HYN_ERROR("request_threaded_irq failed");
         goto FREE_RESOURCE;
     }
+    ts_data->irq_requested = 1;
     atomic_set(&ts_data->irq_is_disable,ENABLE);
     hyn_irq_set(ts_data , DISABLE);
     ts_data->irq_wake_enabled = 0;
@@ -820,11 +821,25 @@ static int hyn_ts_remove(struct i2c_client *client)
             fiio_unregister_client(notifier_sw_hold, &ts_data->sw_hold_notifier);
             ts_data->sw_hold_registered = 0;
         }
+        /*
+         * The IRQ thread flushes hyn_workqueue: free (and so wait for) the IRQ
+         * before the queue goes away. Stock destroyed the queue first.
+         */
+        if(ts_data->irq_requested){
+            hyn_irq_wake_set(ts_data, 0);
+            device_init_wakeup(ts_data->dev, 0);
+            free_irq(ts_data->gpio_irq, ts_data);
+            ts_data->irq_requested = 0;
+        }
         if (ts_data->hyn_workqueue){
             hyn_cancel_gesture_debug_work(ts_data);
-            flush_workqueue(ts_data->hyn_workqueue);
             hyn_esdcheck_switch(ts_data,DISABLE);
+            cancel_delayed_work_sync(&ts_data->esdcheck_work);
+            cancel_work_sync(&ts_data->work_report);
+            cancel_work_sync(&ts_data->work_updata_fw);
+            cancel_work_sync(&ts_data->work_resume);
             destroy_workqueue(ts_data->hyn_workqueue);
+            ts_data->hyn_workqueue = NULL;
         }
         HYN_INFO("ts_remove1");
 #if (HYN_APK_DEBUG_EN)
@@ -836,11 +851,6 @@ static int hyn_ts_remove(struct i2c_client *client)
 #endif
         hyn_release_sysfs(ts_data);
         HYN_INFO("ts_remove2");
-        if(ts_data->gpio_irq != 0){
-            hyn_irq_wake_set(ts_data, 0);
-            device_init_wakeup(ts_data->dev, 0);
-            free_irq(ts_data->gpio_irq, ts_data);
-        }
         HYN_INFO("ts_remove3");
         if(!IS_ERR_OR_NULL(ts_data->input_dev)){
             input_unregister_device(ts_data->input_dev);

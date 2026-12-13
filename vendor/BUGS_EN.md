@@ -107,6 +107,16 @@ Found while testing the fixes on the device: at load ts_core stores the touchscr
 
 **Fixed (`1c4878d`)**: the three attributes are `0444`. The values read are unchanged.
 
+## 13. Cleanup on unbind (gw-fpga, fiio_sw_hold, hynitron_touch)
+
+Found by static review; these only matter on unbind or when probe fails halfway. Unbinding has not been tested on the device.
+
+- **gw-fpga**: probe never sets the SPI drvdata, yet remove takes the FPGA manager from `spi_get_drvdata()`, so unbinding dereferences NULL. Remove also unregisters a regulator notifier that is never registered and does not stop the self-rearming firmware-name delayed work, the update work or its workqueue; a failed probe leaks its memory.
+- **fiio_sw_hold**: remove only drops the notifier and the sysfs attributes; the IRQ, both delayed works, the GPIO and the allocated state stay, so after unloading the IRQ can jump into unloaded code. A failed probe calls `input_unregister_device()` on the devm-managed input device and leaves the global pointer set. The exported `report_sw_hold_key_check()` dereferences NULL when the driver is not there.
+- **hynitron_touch**: the IRQ thread calls `flush_workqueue()`, but remove destroys the workqueue before `free_irq()`; when requesting the IRQ fails, remove frees the IRQ it never got. The M21 test unit has Goodix touch: hynitron fails chip detection and runs remove on every boot, but before the IRQ is requested.
+
+**Fixed**: gw-fpga sets the drvdata once the manager is registered; remove stops the notifier, sysfs and the manager, then cancels both works synchronously, destroys the workqueue and frees; a failed probe frees what it allocated. fiio_sw_hold's remove stops the notifier, sysfs and the IRQ, then cancels both works synchronously, frees the GPIO and the state and clears the global pointer; the exported function checks that the driver is there. hynitron_touch records whether the IRQ was requested; remove frees the IRQ first, then cancels every work and destroys the queue. The three modules' function sizes now differ from stock (see `results/fw-1.1.1.txt` and the README).
+
 ## Device test after the fixes
 
 The fixed modules (`236abe0`) written to an M21:
