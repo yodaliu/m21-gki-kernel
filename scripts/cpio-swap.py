@@ -1,8 +1,11 @@
-# cpio-swap.py <in.cpio> <out.cpio> <dir>: rewrite a newc cpio archive, replacing the data of
-# every regular .ko file whose basename exists in <dir>; order, names and metadata are kept.
+# cpio-swap.py <in.cpio> <out.cpio> <dir> [<allowed>...]: rewrite a newc cpio archive, replacing the
+# data of every regular .ko file whose basename exists in <dir>; order, names and metadata are kept.
+# Exits 1 without writing <out.cpio> if a .ko other than the <allowed> basenames is left unreplaced.
 import os, sys
 
 src, dst, rep = sys.argv[1:4]
+allowed = set(sys.argv[4:])
+kept = []
 d = open(src, 'rb').read()
 out = bytearray()
 pos = 0
@@ -22,6 +25,8 @@ while True:
     if (mode & 0o170000) == 0o100000 and base.endswith('.ko') and os.path.isfile(os.path.join(rep, base)):
         data = open(os.path.join(rep, base), 'rb').read()
         replaced.append(name)
+    elif (mode & 0o170000) == 0o100000 and base.endswith('.ko') and base not in allowed:
+        kept.append(name)
     hdr = bytes(h)
     if len(data) != fsize:
         fmt = b'%08x' if h[6:110] == h[6:110].lower() else b'%08X'
@@ -32,5 +37,7 @@ while True:
     if name == 'TRAILER!!!':
         break
 out += d[pos:]  # trailing padding after the trailer
+if kept:
+    sys.exit('vendor_boot: no rebuilt module for ' + ' '.join(kept))
 open(dst, 'wb').write(out)
 print('replaced', len(replaced))

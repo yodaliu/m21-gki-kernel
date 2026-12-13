@@ -101,15 +101,25 @@ untab() {
   done < <(find "$1" -name Kbuild -print0)
 }
 
-tp() {  # tp <name> <dir> [kbuild args...]
-  local n=$1 d=$2; shift 2
-  # TP_ONLY="audio kgsl": build only these techpacks
-  [ -z "${TP_ONLY:-}" ] || [[ " $TP_ONLY " == *" $n "* ]] || return 0
+TP_FAILED=()
+TP_DIRS=()      # name:dir of every techpack, built this run or not (for the variant check before dist)
+VARIANT_TAG=${SLIM:+slim}; VARIANT_TAG=${VARIANT_TAG:-regular}
+STAMP=.m21-variant   # written into a techpack's tree after it builds: techpacks build in the shared source trees
+tp_selected() { [ -z "${TP_ONLY:-}" ] || [[ " $TP_ONLY " == *" $1 "* ]]; }   # TP_ONLY="audio kgsl": only these
+tp() {  # tp <name> <dir> [kbuild args...]; a failure is recorded and stops the script before dist
+  local n=$1 d=$2 rc=0; shift 2
+  TP_DIRS+=("$n:$d")
+  tp_selected "$n" || return 0
   untab "$d"
-  if "${K[@]}" M="$d" KERNEL_SRC="$SRC" modules "$@" > "$LOG/$n.log" 2>&1; then
+  rm -f "$d/$STAMP"
+  "${K[@]}" M="$d" KERNEL_SRC="$SRC" modules "$@" > "$LOG/$n.log" 2>&1 || rc=$?
+  if [ $rc = 0 ]; then
+    echo "$VARIANT_TAG" > "$d/$STAMP"
     echo "ok     $n: $(find "$d" -name '*.ko' | wc -l) modules"
   else
-    echo "FAIL   $n (log: $LOG/$n.log)"; grep -m3 -E 'error:|No rule' "$LOG/$n.log" | sed 's/^/         /'
+    echo "FAIL   $n (make exit $rc, log: $LOG/$n.log)"
+    grep -m3 -E 'error:|No rule' "$LOG/$n.log" | sed 's/^/         /' || true
+    TP_FAILED+=("$n")
   fi
 }
 sym() { echo "$V/$1/Module.symvers"; }
@@ -158,21 +168,33 @@ build_techpacks() {
      KBUILD_EXTRA_SYMBOLS="$(sym datarmnet/core)"
   tp nfc "$VWORK/vendor/nxp/opensource/driver" NFC_ROOT="$VWORK/vendor/nxp/opensource/driver" CONFIG_NXP_NFC_I2C=m \
      KBUILD_EXTRA_SYMBOLS="$(sym securemsm-kernel)"
-  # FiiO/Quectel modules reconstructed from the stock binaries (vendor/fiio-modules), built out of
-  # the repo in one pass, so the others resolve their imports from fiio_primary_modules
-  rm -rf "$VWORK/fiio-modules"; cp -r "$HERE/vendor/fiio-modules" "$VWORK/fiio-modules"
-  # the FPGA bitstream is FiiO firmware: the repo has a placeholder, the real bytes come from the local stock module
-  gwko=$(find "$VWORK/stock/" -name gw-fpga.ko 2>/dev/null | head -1)
-  if [ -n "$gwko" ]; then
-    python3 "$HERE/scripts/extract-gw-fpga-firmware.py" "$gwko" "$VWORK/fiio-modules/fpga/gowin/gw_fpga_firmware.h"
-  else
-    echo "warning: no stock gw-fpga.ko under $VWORK/stock, building gw-fpga with a zero FPGA bitstream" >&2
+  # (skipped with a TP_ONLY that leaves fiio out, so the last fiio build is kept)
+  tp_selected fiio || TP_DIRS+=("fiio:$VWORK/fiio-modules")
+  if tp_selected fiio; then
+    # FiiO/Quectel modules reconstructed from the stock binaries (vendor/fiio-modules), built out of
+    # the repo in one pass, so the others resolve their imports from fiio_primary_modules
+    rm -rf "$VWORK/fiio-modules"; cp -r "$HERE/vendor/fiio-modules" "$VWORK/fiio-modules"
+    # without the stock firmware the modules are built for comparison only: the marker follows them into
+    # dist and scripts/mkimg.sh refuses to pack them
+    local zero_fw=
+    # the FPGA bitstream is FiiO firmware: the repo has a placeholder, the real bytes come from the local stock module
+    gwko=$(find "$VWORK/stock/" -name gw-fpga.ko 2>/dev/null | head -1)
+    if [ -n "$gwko" ]; then
+      python3 "$HERE/scripts/extract-gw-fpga-firmware.py" "$gwko" "$VWORK/fiio-modules/fpga/gowin/gw_fpga_firmware.h"
+    else
+      echo "warning: no stock gw-fpga.ko under $VWORK/stock, building gw-fpga with a zero FPGA bitstream" >&2
+      zero_fw="gw-fpga.ko (FPGA bitstream)"
+    fi
+    # same for the Hynitron touch firmware: the hyn_chips/*_fw.h headers are generated, not kept in the repo
+    hynko=$(find "$VWORK/stock/" -name hynitron_touch.ko 2>/dev/null | head -1)
+    if [ -z "$hynko" ]; then
+      echo "warning: no stock hynitron_touch.ko under $VWORK/stock, building it with zero touch firmware" >&2
+      zero_fw="${zero_fw:+$zero_fw, }hynitron_touch.ko (touch firmware)"
+    fi
+    [ -z "$zero_fw" ] || echo "$zero_fw" > "$VWORK/fiio-modules/COMPARISON_ONLY"
+    python3 "$HERE/scripts/extract-hynitron-firmware.py" "${hynko:--}" "$VWORK/fiio-modules/input/touchscreen/hynitron_cst/hyn_chips"
+    tp fiio "$VWORK/fiio-modules"
   fi
-  # same for the Hynitron touch firmware: the hyn_chips/*_fw.h headers are generated, not kept in the repo
-  hynko=$(find "$VWORK/stock/" -name hynitron_touch.ko 2>/dev/null | head -1)
-  [ -n "$hynko" ] || echo "warning: no stock hynitron_touch.ko under $VWORK/stock, building it with zero touch firmware" >&2
-  python3 "$HERE/scripts/extract-hynitron-firmware.py" "${hynko:--}" "$VWORK/fiio-modules/input/touchscreen/hynitron_cst/hyn_chips"
-  tp fiio "$VWORK/fiio-modules"
 }
 
 case $STAGE in
@@ -182,8 +204,29 @@ case $STAGE in
   *) echo "usage: $0 [kernel|techpacks|all]" >&2; exit 2 ;;
 esac
 
+# dist takes every techpack's .ko from its source tree, which holds the variant that built it last:
+# a TP_ONLY run for one variant after a run for the other would mix slim and regular modules
+if [ "$STAGE" != kernel ]; then
+  stale=()
+  for e in "${TP_DIRS[@]}"; do
+    [ "$(cat "${e#*:}/$STAMP" 2>/dev/null)" = "$VARIANT_TAG" ] || stale+=("${e%%:*}")
+  done
+  if [ ${#stale[@]} -gt 0 ] && [ ${#TP_FAILED[@]} = 0 ]; then
+    echo "ERROR: not built for the $VARIANT_TAG kernel: ${stale[*]}; rebuild them (TP_ONLY=\"${stale[*]}\"${SLIM:+ SLIM=1}); $VDIST is left as it was" >&2
+    exit 1
+  fi
+fi
+
+if [ ${#TP_FAILED[@]} -gt 0 ]; then
+  echo "ERROR: techpacks failed: ${TP_FAILED[*]}; $VDIST is left as it was" >&2
+  exit 1
+fi
 rm -rf "$VDIST"; mkdir -p "$VDIST"
 find "$VOUT/kernel" "$V" "$VWORK/vendor/nxp" "$VWORK/fiio-modules" -name '*.ko' -exec cp {} "$VDIST/" \;
 # file names as shipped on the device
 [ -f "$VDIST/wlan.ko" ] && mv "$VDIST/wlan.ko" "$VDIST/qca_cld3_wlan.ko"
+if [ -f "$VWORK/fiio-modules/COMPARISON_ONLY" ]; then
+  cp "$VWORK/fiio-modules/COMPARISON_ONLY" "$VDIST/"
+  echo "note: built without stock firmware ($(cat "$VDIST/COMPARISON_ONLY")): for comparison only, not packable"
+fi
 echo "dist: $(ls "$VDIST" | wc -l) modules in $VDIST"

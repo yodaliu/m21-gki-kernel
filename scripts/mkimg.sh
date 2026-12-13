@@ -12,13 +12,16 @@
 # module must be the rebuilt one (SLIM=1 scripts/build-vendor-modules.sh), the GKI ones in system_dlkm included.
 # Every layout value (sizes, salts, UUIDs, props, mkbootimg arguments) is read from the stock images at run time;
 # nothing from the firmware is kept in the repo. mmrm_test_module (no source) stays the stock file; it is
-# blocklisted and never loads. Nothing is flashed.
+# blocklisted and never loads. Every other .ko in a repacked partition must be replaced (duplicates
+# included), and scripts/verify-all-modules.py must pass on the packed trees (only mmrm_test_module's
+# known CRC findings are tolerated) before anything is written to OUT. Nothing is flashed.
 #
 # Usage: [SLIM=1] scripts/mkimg.sh
 # Environment (optional):
 #   FW             stock firmware (extracted/*.img, vb/vbmeta.img)   default: $HOME/m21-fw
 #   VDIST          rebuilt vendor modules                           default: $HOME/m21-vendor/dist (SLIM=1: dist-slim)
-#   KOUT           SLIM=1 only: main's slim kernel build output     default: $HOME/out-m21-slim
+#   KOUT           kernel build output the modules are checked against (and SLIM=1: boot is packed from)
+#                                                                   default: $HOME/out-m21 (SLIM=1: $HOME/out-m21-slim)
 #   OUT            output directory                                 default: $HOME/m21-vendor/images (SLIM=1: images-slim)
 #   AVBTOOL, MKBOOTIMG_DIR, CLANG                                   defaults: ~/tools/avbtool.py, ~/tools/mkbootimg,
 #                                                                   ~/toolchains/clang-r450784e
@@ -26,7 +29,8 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 SLIM=${SLIM:-}; SFX=${SLIM:+-slim}
-FW=${FW:-$HOME/m21-fw}; VDIST=${VDIST:-$HOME/m21-vendor/dist$SFX}; KOUT=${KOUT:-$HOME/out-m21-slim}
+FW=${FW:-$HOME/m21-fw}; VDIST=${VDIST:-$HOME/m21-vendor/dist$SFX}; KOUT=${KOUT:-$HOME/out-m21$SFX}
+ALLOW_STOCK=mmrm_test_module.ko   # no source; blocklisted on the device
 OUT=${OUT:-$HOME/m21-vendor/images$SFX}
 AVBTOOL=${AVBTOOL:-$HOME/tools/avbtool.py}; MKBOOTIMG_DIR=${MKBOOTIMG_DIR:-$HOME/tools/mkbootimg}
 CLANG=${CLANG:-$HOME/toolchains/clang-r450784e}
@@ -34,9 +38,15 @@ E2=/usr/sbin; [ -x $E2/debugfs ] || E2=$(dirname "$(command -v debugfs)")
 die() { echo "ERROR: $*" >&2; exit 1; }
 avb() { python3 "$AVBTOOL" "$@"; }
 for f in $FW/extracted/{vendor_dlkm,system_dlkm,vendor_boot}.img $FW/vb/vbmeta.img "$AVBTOOL" \
-         "$MKBOOTIMG_DIR/mkbootimg.py" ${SLIM:+"$KOUT/arch/arm64/boot/Image"}; do
+         "$MKBOOTIMG_DIR/mkbootimg.py" "$KOUT/.config" "$KOUT/vmlinux.symvers" \
+         ${SLIM:+"$KOUT/arch/arm64/boot/Image"}; do
   [ -f "$f" ] || die "missing $f"; done
 [ -n "$(ls "$VDIST"/*.ko 2>/dev/null)" ] || die "no modules in $VDIST (run ${SLIM:+SLIM=1 }scripts/build-vendor-modules.sh)"
+[ ! -f "$VDIST/COMPARISON_ONLY" ] || die "$VDIST was built without stock firmware ($(cat "$VDIST/COMPARISON_ONLY"));" \
+  "it is for comparison only: put the stock modules under \$VWORK/stock and rebuild the techpacks"
+# a slim set and a regular set differ in the KMI CRCs: KOUT must be the matching kernel
+grep -q '^CONFIG_DEBUG_INFO_BTF_MODULES=y' "$KOUT/.config" && kslim= || kslim=1   # slim turns it off
+[ "$kslim" = "${SLIM:+1}" ] || die "KOUT=$KOUT is a ${kslim:+slim}${kslim:-regular} kernel; use ${SLIM:+SLIM=1 with }a matching KOUT"
 GKI=(); PARTS=(vendor_dlkm vendor_boot); IMGS=(vendor_dlkm vendor_boot vbmeta)
 if [ -n "$SLIM" ]; then
   GKI=("$KOUT/drivers/block/zram/zram.ko" "$KOUT/mm/zsmalloc.ko")
@@ -72,15 +82,17 @@ EOF
 
 # mkext4 <name>: rebuild the stock ext4 partition with the rebuilt modules
 mkext4() {
-  local n=$1 img=$FW/extracted/$1.img D=$W/$1 hdr feat c=0 b f p i=0
+  local n=$1 img=$FW/extracted/$1.img D=$W/$1 hdr feat c=0 b f p i=0 missing
   mkdir -p "$D/root" "$D/ea"; cd "$D"
   fakeroot -s fr.state "$E2/debugfs" -R "rdump / $D/root" "$img" >/dev/null 2>&1
   cp -a root new
   while IFS= read -r -d '' f; do b=$(basename "$f")
     [ -f "$W/strip/$b" ] && { cp "$W/strip/$b" "$f"; c=$((c + 1)); }
   done < <(find new -name '*.ko' -print0)
-  echo "$n: replaced $c of $(find new -name '*.ko' | wc -l) modules; not rebuilt:" \
-       "$(find new -name '*.ko' -printf '%f\n' | while read -r b; do [ -f "$W/strip/$b" ] || printf '%s ' "$b"; done)"
+  missing=$(find new -name '*.ko' -printf '%f\n' | while read -r b; do
+    [ -f "$W/strip/$b" ] || [[ " $ALLOW_STOCK " == *" $b "* ]] || printf '%s ' "$b"; done)
+  [ -z "$missing" ] || die "$n: no rebuilt module for $missing"
+  echo "$n: replaced $c of $(find new -name '*.ko' | wc -l) modules"
   # stock SELinux labels, path by path
   (cd root && find . | sed 's|^\.||; s|^$|/|') > paths.txt
   : > ea.cmd
@@ -114,7 +126,7 @@ python3 "$MKBOOTIMG_DIR/unpack_bootimg.py" --boot_img "$VB" --out "$W/vbu" --for
 ls "$W"/vbu/vendor_ramdisk* | grep -q 'vendor_ramdisk00$' && [ "$(ls "$W"/vbu/vendor_ramdisk* | wc -l)" = 1 ] \
   || die "expected one vendor ramdisk fragment"
 lz4 -dc "$W/vbu/vendor_ramdisk00" > "$W/stock.cpio"
-python3 "$HERE/scripts/cpio-swap.py" "$W/stock.cpio" "$W/new.cpio" "$W/strip"
+python3 "$HERE/scripts/cpio-swap.py" "$W/stock.cpio" "$W/new.cpio" "$W/strip" $ALLOW_STOCK
 lz4 -l -12 -f "$W/new.cpio" "$W/vbu/vendor_ramdisk00" >/dev/null 2>&1
 eval "args=($(cat "$W/vb.args"))"
 python3 "$MKBOOTIMG_DIR/mkbootimg.py" "${args[@]}" --vendor_boot "$W/vendor_boot.img"
@@ -131,6 +143,45 @@ python3 "$HERE/scripts/patch-vbmeta.py" "$AVBTOOL" "$FW/vb/vbmeta.img" "$W/vbmet
 for p in "${PARTS[@]}"; do
   avb verify_image --image "$W/$p.img" >/dev/null || die "$p: avbtool verify_image failed"
 done
+
+## offline check of the packed module trees against KOUT, before anything is published
+mkdir -p "$W/vrd"; (cd "$W/vrd" && cpio -idm --quiet < "$W/new.cpio")
+SDROOT=$W/system_dlkm/new
+if [ -z "$SLIM" ]; then   # system_dlkm stays stock
+  mkdir -p "$W/sd"; "$E2/debugfs" -R "rdump / $W/sd" "$FW/extracted/system_dlkm.img" >/dev/null 2>&1; SDROOT=$W/sd
+fi
+for b in $ALLOW_STOCK; do   # tolerated only while the device blocklists it
+  grep -rqx "blocklist ${b%.ko}" "$W/vendor_dlkm/new" --include=modules.blocklist \
+    || die "$b is kept from stock but not in vendor_dlkm's modules.blocklist"
+done
+python3 "$HERE/scripts/verify-all-modules.py" --kernel-config "$KOUT/.config" "$KOUT/vmlinux.symvers" \
+  --vendor-boot-root "$W/vrd/lib/modules" --vendor-dlkm-root "$W/vendor_dlkm/new" \
+  --system-dlkm-root "$SDROOT" --json "$W/verify.json" > "$W/verify.txt" 2>&1 || true
+python3 - "$W/verify.json" $ALLOW_STOCK <<'EOF' || { sed -n '1,40p' "$W/verify.txt" >&2; die "offline module check failed"; }
+import json, os, sys
+try:
+    r = json.load(open(sys.argv[1]))
+except Exception as e:
+    sys.exit(f'cannot read the verifier report: {e}')
+allowed = {a[:-3] for a in sys.argv[2:]}
+if r.get('input_errors') or not r.get('candidates'):
+    sys.exit(f"verifier input errors: {r.get('input_errors')}")
+bad, ok = [], 0
+for c in r['candidates']:
+    for f in c.get('findings', []):
+        if f.get('severity') != 'error':
+            continue
+        mod = os.path.basename(str(f.get('file') or f.get('module') or ''))
+        mod = mod[:-3] if mod.endswith('.ko') else mod
+        if mod.replace('-', '_') in {a.replace('-', '_') for a in allowed} and 'crc' in f.get('code', ''):
+            ok += 1
+        else:
+            bad.append(f"{f.get('code')}: {f.get('file', f.get('module', ''))} {f.get('symbol', '')}")
+if bad:
+    print('\n'.join(bad[:40]), file=sys.stderr)
+    sys.exit(f'{len(bad)} errors besides the {ok} tolerated CRC findings of {" ".join(sorted(allowed))}')
+print(f'offline module check: PASS ({ok} tolerated CRC findings of {" ".join(sorted(allowed))})')
+EOF
 
 ## SLIM=1: boot.img from the slim Image
 [ -z "$SLIM" ] || bash "$HERE/scripts/pack.sh" "$KOUT/arch/arm64/boot/Image" "$W/boot-slim.img" >/dev/null
