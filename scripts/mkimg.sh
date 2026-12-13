@@ -11,10 +11,13 @@
 # SLIM=1: for main's slim kernel (VARIANT=slim scripts/build.sh), whose KMI CRCs differ from stock, so every
 # module must be the rebuilt one (SLIM=1 scripts/build-vendor-modules.sh), the GKI ones in system_dlkm included.
 # Every layout value (sizes, salts, UUIDs, props, mkbootimg arguments) is read from the stock images at run time;
-# nothing from the firmware is kept in the repo. mmrm_test_module (no source) stays the stock file; it is
-# blocklisted and never loads. Every other .ko in a repacked partition must be replaced (duplicates
-# included), and scripts/verify-all-modules.py must pass on the packed trees (only mmrm_test_module's
-# known CRC findings are tolerated) before anything is written to OUT. Nothing is flashed.
+# nothing from the firmware is kept in the repo. mmrm_test_module (no source) always stays the stock file,
+# even if VDIST has one; it is blocklisted and never loads. Every other .ko in a repacked partition must be
+# replaced (duplicates included); gw-fpga and hynitron_touch must carry the stock firmware data
+# (scripts/check-module-firmware.py), and scripts/verify-all-modules.py must pass on the packed trees
+# (SLIM=1 only: the known CRC findings of the stock mmrm_test_module in vendor_dlkm, each with its stock and
+# slim CRC, are tolerated; the regular kernel matches stock and tolerates none) before anything is written
+# to OUT. Nothing is flashed.
 #
 # Usage: [SLIM=1] scripts/mkimg.sh
 # Environment (optional):
@@ -30,7 +33,15 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 SLIM=${SLIM:-}; SFX=${SLIM:+-slim}
 FW=${FW:-$HOME/m21-fw}; VDIST=${VDIST:-$HOME/m21-vendor/dist$SFX}; KOUT=${KOUT:-$HOME/out-m21$SFX}
-ALLOW_STOCK=mmrm_test_module.ko   # no source; blocklisted on the device
+ALLOW_STOCK=mmrm_test_module.ko   # no source; blocklisted on the device; always the stock file
+# SLIM=1: the vmlinux CRCs the slim KMI changes for the stock mmrm_test_module, as symbol:stock:slim
+# (the regular kernel matches stock, so it tolerates nothing)
+MMRM_SLIM_CRCS="module_layout:0x0222dd63:0xe8c496b5 clk_get:0x1140fc73:0x2e8f1de1
+  kmalloc_caches:0xea0fd5fe:0xcb682111 platform_driver_unregister:0xb68b66dd:0x1ea020c2
+  kmem_cache_alloc_trace:0x5239aaef:0xed2c7607 _dev_info:0x6aefebc3:0xafeff682
+  of_device_is_compatible:0xb953c4ef:0x3e444972 __platform_driver_register:0xfc45e713:0x4698d57e
+  devm_kmalloc:0x8dbcad91:0x0f9bc9e3 of_property_read_string_helper:0xb97233e8:0x7dae473b
+  of_property_read_u32_index:0x13b3fcf3:0x2925bf64"
 OUT=${OUT:-$HOME/m21-vendor/images$SFX}
 AVBTOOL=${AVBTOOL:-$HOME/tools/avbtool.py}; MKBOOTIMG_DIR=${MKBOOTIMG_DIR:-$HOME/tools/mkbootimg}
 CLANG=${CLANG:-$HOME/toolchains/clang-r450784e}
@@ -42,6 +53,15 @@ for f in $FW/extracted/{vendor_dlkm,system_dlkm,vendor_boot}.img $FW/vb/vbmeta.i
          ${SLIM:+"$KOUT/arch/arm64/boot/Image"}; do
   [ -f "$f" ] || die "missing $f"; done
 [ -n "$(ls "$VDIST"/*.ko 2>/dev/null)" ] || die "no modules in $VDIST (run ${SLIM:+SLIM=1 }scripts/build-vendor-modules.sh)"
+# the set build-vendor-modules.sh assembled, for this variant: no module added, replaced or left out since
+[ -f "$VDIST/m21-dist.sha256" ] || die "$VDIST has no m21-dist.sha256 (assembled by an older build-vendor-modules.sh?); rerun ${SLIM:+SLIM=1 }scripts/build-vendor-modules.sh techpacks"
+vtag=regular; [ -z "$SLIM" ] || vtag=slim
+[ "$(head -1 "$VDIST/m21-dist.sha256")" = "# m21 dist $vtag" ] ||
+  die "$VDIST was assembled for another variant ($(head -1 "$VDIST/m21-dist.sha256"))"
+(cd "$VDIST" && sed 1d m21-dist.sha256 | sha256sum --quiet --check --strict -) ||
+  die "modules in $VDIST changed since it was assembled; rerun ${SLIM:+SLIM=1 }scripts/build-vendor-modules.sh techpacks"
+[ "$(cd "$VDIST" && ls -- *.ko | LC_ALL=C sort)" = "$(sed 1d "$VDIST/m21-dist.sha256" | sed 's/^[0-9a-f]*  //' | LC_ALL=C sort)" ] ||
+  die "$VDIST holds modules that are not in m21-dist.sha256"
 [ ! -f "$VDIST/COMPARISON_ONLY" ] || die "$VDIST was built without stock firmware ($(cat "$VDIST/COMPARISON_ONLY"));" \
   "it is for comparison only: put the stock modules under \$VWORK/stock and rebuild the techpacks"
 # a slim set and a regular set differ in the KMI CRCs: KOUT must be the matching kernel
@@ -57,6 +77,9 @@ fi
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/strip"
 for f in "$VDIST"/*.ko ${GKI[@]+"${GKI[@]}"}; do "$CLANG/bin/llvm-strip" --strip-debug -o "$W/strip/$(basename "$f")" "$f"; done
+for b in $ALLOW_STOCK; do
+  [ ! -f "$W/strip/$b" ] || { rm "$W/strip/$b"; echo "note: $b in $VDIST is ignored: the stock file is kept"; }
+done
 echo "stripped modules: $(ls "$W/strip" | wc -l)"
 
 # value of "<key>:" in `avbtool info_image` (first match)
@@ -150,6 +173,12 @@ SDROOT=$W/system_dlkm/new
 if [ -z "$SLIM" ]; then   # system_dlkm stays stock
   mkdir -p "$W/sd"; "$E2/debugfs" -R "rdump / $W/sd" "$FW/extracted/system_dlkm.img" >/dev/null 2>&1; SDROOT=$W/sd
 fi
+# firmware data: a build without the stock firmware has zero arrays (its COMPARISON_ONLY marker is lost
+# when only the .ko files are copied), so check the bytes against the stock modules
+mapfile -t fwko < <(find "$W/vrd" "$W/vendor_dlkm/new" \( -name gw-fpga.ko -o -name hynitron_touch.ko \) | sort)
+[ ${#fwko[@]} -ge 3 ] || die "expected gw-fpga.ko in vendor_boot and vendor_dlkm and hynitron_touch.ko, found: ${fwko[*]}"
+python3 "$HERE/scripts/check-module-firmware.py" "$W/vendor_dlkm/root" "${fwko[@]}" \
+  || die "firmware data check failed: rebuild with the stock modules under \$VWORK/stock"
 for b in $ALLOW_STOCK; do   # tolerated only while the device blocklists it
   grep -rqx "blocklist ${b%.ko}" "$W/vendor_dlkm/new" --include=modules.blocklist \
     || die "$b is kept from stock but not in vendor_dlkm's modules.blocklist"
@@ -157,13 +186,14 @@ done
 python3 "$HERE/scripts/verify-all-modules.py" --kernel-config "$KOUT/.config" "$KOUT/vmlinux.symvers" \
   --vendor-boot-root "$W/vrd/lib/modules" --vendor-dlkm-root "$W/vendor_dlkm/new" \
   --system-dlkm-root "$SDROOT" --json "$W/verify.json" > "$W/verify.txt" 2>&1 || true
-python3 - "$W/verify.json" $ALLOW_STOCK <<'EOF' || { sed -n '1,40p' "$W/verify.txt" >&2; die "offline module check failed"; }
+python3 - "$W/verify.json" "${SLIM:+$MMRM_SLIM_CRCS}" "$W/vendor_dlkm/new/" <<'EOF' || { sed -n '1,40p' "$W/verify.txt" >&2; die "offline module check failed"; }
 import json, os, sys
 try:
     r = json.load(open(sys.argv[1]))
 except Exception as e:
     sys.exit(f'cannot read the verifier report: {e}')
-allowed = {a[:-3] for a in sys.argv[2:]}
+known = {t.split(':')[0]: tuple(t.split(':')[1:]) for t in sys.argv[2].split()}
+dlkm = sys.argv[3]
 if r.get('input_errors') or not r.get('candidates'):
     sys.exit(f"verifier input errors: {r.get('input_errors')}")
 bad, ok = [], 0
@@ -173,14 +203,17 @@ for c in r['candidates']:
             continue
         mod = os.path.basename(str(f.get('file') or f.get('module') or ''))
         mod = mod[:-3] if mod.endswith('.ko') else mod
-        if mod.replace('-', '_') in {a.replace('-', '_') for a in allowed} and 'crc' in f.get('code', ''):
+        crcs = known.get(f.get('symbol'))
+        provs = {p.get('crc') for p in f.get('providers') or []}
+        if (mod == 'mmrm_test_module' and f.get('code') == 'crc_mismatch' and str(f.get('file', '')).startswith(dlkm)
+                and crcs and f.get('expected') == crcs[0] and provs == {crcs[1]}):
             ok += 1
         else:
             bad.append(f"{f.get('code')}: {f.get('file', f.get('module', ''))} {f.get('symbol', '')}")
 if bad:
     print('\n'.join(bad[:40]), file=sys.stderr)
-    sys.exit(f'{len(bad)} errors besides the {ok} tolerated CRC findings of {" ".join(sorted(allowed))}')
-print(f'offline module check: PASS ({ok} tolerated CRC findings of {" ".join(sorted(allowed))})')
+    sys.exit(f'{len(bad)} errors besides the {ok} tolerated CRC findings of mmrm_test_module')
+print(f'offline module check: PASS ({ok} tolerated CRC findings of mmrm_test_module)')
 EOF
 
 ## SLIM=1: boot.img from the slim Image
