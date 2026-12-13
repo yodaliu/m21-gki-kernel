@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Runs the load_work hook of every fiio_device on device_list
- * (fiio_primary_modules) when the fiio_load platform device probes.
+ * (fiio_primary_modules, fiio_device_load_all()) when the fiio_load platform
+ * device probes.
  */
 #define pr_fmt(fmt) "[fiio_load]: " fmt
 
@@ -12,17 +13,10 @@
 
 #include "fiio_underlay.h"
 
+/* through fiio_primary_modules, which locks the list and waits in unregister (stock walked it unlocked) */
 static int fiio_load_modules(void)
 {
-	struct fiio_device *fdev;
-	int ret = 0;
-
-	list_for_each_entry(fdev, &device_list, list) {
-		if (fdev->driver->load_work)
-			fdev->driver->load_work();
-	}
-
-	return ret;
+	return fiio_device_load_all();
 }
 
 static int fiio_load_probe(struct platform_device *pdev)

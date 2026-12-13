@@ -19,7 +19,7 @@ English: [README_EN.md](README_EN.md)
 | `modules/fiio-private.list` | 36 個原廠沒有公開原始碼的 FiiO/Quectel/第三方晶片模組（已在 `fiio-modules/` 還原） |
 | `patches/kernel_platform/msm-kernel/` | 樹內模組的 patch：6 個上游 commit（0001–0006）＋ 10 個從原廠模組還原的 FiiO/Quectel 修改（0007–0016）＋ camera 需要的 Quectel 標頭（0017）＋ 消除開機 WARNING 的 WALT 修正（0018，見 BUGS.md）＋ FW 1.1.1 的 dwc3、USB 音訊卸載修改（0019–0020） |
 | `patches/vendor/qcom/opensource/<techpack>/` | techpack 的 patch：audio-kernel、bt-kernel、camera-kernel、display-drivers、graphics-kernel、securemsm-kernel、wlan/qcacld-3.0（上游 commit／revert ＋ 還原的 FiiO／Quectel 修改；graphics-kernel 的 0003 是消除開機 WARNING 的修正，見 BUGS.md） |
-| `symvers/fiio-private.symvers`、`symvers/quectel.symvers` | FiiO 私有模組 `fiio_primary_modules` 導出給 msm_drm 的 3 個符號，以及 gpiolib-quectel、quectel_cci_driver 導出給 camera 的符號與 CRC（只有 ABI 中繼資料） |
+| `symvers/fiio-private.symvers`、`symvers/quectel.symvers` | FiiO 私有模組 `fiio_primary_modules` 導出給 msm_drm 的 5 個符號，以及 gpiolib-quectel、quectel_cci_driver 導出給 camera 的符號與 CRC（只有 ABI 中繼資料） |
 | `fiio-modules/` | 從原廠 binary 逆向還原的 FiiO 模組原始碼：`primary_modules/`（`fiio_primary_modules`，9 個 .c）、`test/`（4 個除錯／測試模組）、`extcon/`、`codecs/`、`input/`（按鍵、觸控、goodix gt9xx 與 hynitron 觸控、aw95016 GPIO 擴充晶片）、`usb/`（fusb302 與 aw35615 Type-C PD）、`misc/`、`leds/`、`underlay_modules/`、`fiio_config/`、`fpga/`（FPGA 載入與介面）、`board/`（類比板）、`power/`（電量計、充電 IC、電源板、charger manager）、`quectel/`（Quectel 的 gpio 層、CCI 橋接與測試、模組檢查）、`include/linux/`（Quectel 標頭，檔名與行號依原廠 camera.ko 的 DWARF）、`include/fiio/`（共用標頭，結構依原廠 DWARF），共 36 個模組 |
 | `results/qcom-intree.txt`、`results/qcom-techpack.txt` | 比對結果（每個模組一行） |
 | `results/fiio-modules.txt` | FiiO/Quectel 模組比對結果（每個模組一行） |
@@ -93,7 +93,7 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
 - qcacld 以 `TARGET_BUILD_VARIANT=user` 和 `WLAN_CTRL_NAME=wlan` 建置，與原廠相同：user build 不含 crash inject、pktlog、TX descriptor 重複偵測等除錯功能；`WLAN_CTRL_NAME` 會加入 framework 用來開關 Wi-Fi 的 `qcwlanstate` 字元裝置。
 - msm-kernel 的 `scripts/extract-cert.c` 套用 `patches/0001`，讓主機工具能用 OpenSSL 3 建置。
 - `build-vendor-modules.sh` 會把 `vendor/patches/<路徑>/` 的 patch 依序套到該 checkout 的工作目錄；已套用過就跳過。
-- msm_drm 導入 FiiO 私有模組的 `fiio_device_register`、`fiio_device_get_data_by_name`，以及修正 bug 後多出的 `fiio_device_unregister`（原廠 msm_drm 沒有導入）。建置時以 `KBUILD_EXTRA_SYMBOLS` 帶入 `symvers/fiio-private.symvers`，讓 msm_drm 記錄與原廠 `fiio_primary_modules` 相同的 CRC。camera 同樣以 `symvers/quectel.symvers` 解析 gpiolib-quectel、quectel_cci_driver 的導入。
+- msm_drm 導入 FiiO 私有模組的 `fiio_device_register`、`fiio_device_get_data_by_name`，以及修正 bug 後多出的 `fiio_device_unregister`、`ts_core_vaild_tp_is`、`ts_core_gesture_wakeup`（原廠 msm_drm 沒有導入；後兩個只存在於重建的 `fiio_primary_modules`，CRC 取自重建結果）。建置時以 `KBUILD_EXTRA_SYMBOLS` 帶入 `symvers/fiio-private.symvers`，讓 msm_drm 記錄與 `fiio_primary_modules` 相同的 CRC。camera 同樣以 `symvers/quectel.symvers` 解析 gpiolib-quectel、quectel_cci_driver 的導入。
 - `techpacks` 最後建置 `fiio-modules`（複製到工作目錄外）：36 個模組在同一次 Kbuild 中建置，其他模組直接從 `fiio_primary_modules` 解析導入。
 - 還原模組的導出 CRC 除了下列例外都與原廠相同（`fiio_primary_modules` 46 個、fiio_config 8 個、fiio_underlay_modules 4 個、aw35615_whole 2 個，以及 fiio_sw_hold、cw221X_fuel_gauge、aw95016、quectel_cci_test 各 1 個）。例外是 gw-fpga 的 `fpga_ctrl_power_by_mode`（9 個中 8 個相同；原廠 fpga_audio_interface 導入它，所以重建的 gw-fpga 不能和原廠 fpga_audio_interface 混用），以及 gpiolib-quectel、quectel_cci_driver（見下方「限制」）。genksyms 的 CRC 會受各 .c 引入哪些標頭影響，所以各檔的 `#include` 是照 CRC 比對結果調整的（例如 `dac_dai.h` 用 `sound/asound.h` 而不是 `sound/pcm.h`）。
 

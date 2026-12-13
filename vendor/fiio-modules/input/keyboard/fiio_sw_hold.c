@@ -57,6 +57,8 @@ struct sw_hold {
 };
 
 static struct sw_hold *g_sw_hold;
+/* held by report_sw_hold_key_check() while it uses g_sw_hold, and when g_sw_hold is set or cleared */
+static DEFINE_MUTEX(g_sw_hold_lock);
 
 /*
  * SW_HOLD=<value> uevent on the platform device
@@ -80,11 +82,12 @@ void report_sw_hold_key_check(void)
 {
 	char buf[25] = "SW_HOLD_KEY_CHECK=1";
 	char *envp[2] = { buf, NULL };
-	struct sw_hold *sw_hold = READ_ONCE(g_sw_hold);
 
-	if (!sw_hold)	/* not probed, or removed */
-		return;
-	kobject_uevent_env(&sw_hold->dev->kobj, KOBJ_CHANGE, envp);
+	/* the lock keeps remove from freeing the state while the uevent is sent */
+	mutex_lock(&g_sw_hold_lock);
+	if (g_sw_hold)	/* not probed, or removed */
+		kobject_uevent_env(&g_sw_hold->dev->kobj, KOBJ_CHANGE, envp);
+	mutex_unlock(&g_sw_hold_lock);
 }
 EXPORT_SYMBOL_GPL(report_sw_hold_key_check);
 
@@ -292,7 +295,9 @@ static int sw_hold_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, sw_hold);
 	sw_hold->pdev = pdev;
 	sw_hold->dev = dev;
+	mutex_lock(&g_sw_hold_lock);
 	g_sw_hold = sw_hold;
+	mutex_unlock(&g_sw_hold_lock);
 
 	INIT_DELAYED_WORK(&sw_hold->report_work, sw_hold_report_work_func);
 	INIT_DELAYED_WORK(&sw_hold->notify_work, sw_hold_notify_work_func);
@@ -338,7 +343,9 @@ IRQ_REGISTER_FAILED:
 GPIO_INIT_FAILED:
 	/* the input device is devm-managed: released with the failed probe */
 INPUT_DEV_FAILED:
-	WRITE_ONCE(g_sw_hold, NULL);
+	mutex_lock(&g_sw_hold_lock);
+	g_sw_hold = NULL;
+	mutex_unlock(&g_sw_hold_lock);
 	kfree(sw_hold);
 	return ret;
 }
@@ -354,7 +361,9 @@ static int sw_hold_remove(struct platform_device *pdev)
 	cancel_delayed_work_sync(&sw_hold->report_work);
 	cancel_delayed_work_sync(&sw_hold->notify_work);
 	gpio_free(sw_hold->gpio);
-	WRITE_ONCE(g_sw_hold, NULL);
+	mutex_lock(&g_sw_hold_lock);
+	g_sw_hold = NULL;
+	mutex_unlock(&g_sw_hold_lock);
 	kfree(sw_hold);
 	/* the input device is devm-managed and goes away after remove */
 	return 0;

@@ -16,14 +16,24 @@ Subject: [PATCH 3/3] disp: msm: dsi: FiiO M21 in-cell touch panel support
 Reconstructed from the stock FiiO M21 FW 1.1.0 msm_drm; the rebuilt module
 matches it apart from the numbering of two LTO-renamed static helpers.
 
+Deviation from stock: the in-cell checks call ts_core_vaild_tp_is() and
+ts_core_gesture_wakeup(), exported by fiio_primary_modules (which msm_drm
+already depends on), instead of going through the "ts module" data. Stock
+compared the name get_vaild_tp_name() returned, which lives in the
+touch-panel module, after the touch core's lock was released, and kept
+ts_core's data after ts_core could be unloaded; g_ts_module is still looked
+up but no longer used. An older fiio_primary_modules without the two
+functions makes this msm_drm fail to load instead of misreading a
+structure.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- msm/dsi/dsi_panel.c | 96 ++++++++++++++++++++++++++++++++++++++++++---
- msm/dsi/dsi_panel.h | 24 ++++++++++++
- 2 files changed, 114 insertions(+), 6 deletions(-)
+ msm/dsi/dsi_panel.c | 91 ++++++++++++++++++++++++++++++++++++++++++---
+ msm/dsi/dsi_panel.h | 31 +++++++++++++++
+ 2 files changed, 116 insertions(+), 6 deletions(-)
 
 diff --git a/msm/dsi/dsi_panel.c b/msm/dsi/dsi_panel.c
-index 09419692..c61e6f94 100644
+index 09419692..89943b56 100644
 --- a/msm/dsi/dsi_panel.c
 +++ b/msm/dsi/dsi_panel.c
 @@ -179,6 +179,9 @@ static int dsi_panel_gpio_release(struct dsi_panel *panel)
@@ -36,7 +46,7 @@ index 09419692..c61e6f94 100644
  	if (gpio_is_valid(r_config->disp_en_gpio))
  		gpio_free(r_config->disp_en_gpio);
  
-@@ -253,11 +256,56 @@ static int dsi_panel_trigger_esd_attack(struct dsi_panel *panel)
+@@ -253,11 +256,51 @@ static int dsi_panel_trigger_esd_attack(struct dsi_panel *panel)
  	return dsi_panel_trigger_esd_attack_sub(r_config->reset_gpio);
  }
  
@@ -60,11 +70,11 @@ index 09419692..c61e6f94 100644
 +/* in-cell panel: the touch controller (axs_ts) shares the panel reset */
 +static bool check_lcd_type_is_incell(void)
 +{
-+	if (!g_ts_module || !g_ts_module->get_vaild_tp_name)
-+		return false;
-+	printk("%s, get_vaild_tp_name = %s\n", __func__,
-+		g_ts_module->get_vaild_tp_name());
-+	return !strcmp("axs_ts", g_ts_module->get_vaild_tp_name());
++	/* asked from fiio_primary_modules: the name lives in the touch-panel module */
++	bool incell = ts_core_vaild_tp_is("axs_ts");
++
++	printk("%s, axs_ts = %d\n", __func__, incell);
++	return incell;
 +}
 +
 +/* keep the panel powered while the touch controller waits for a wake-up gesture */
@@ -72,15 +82,10 @@ index 09419692..c61e6f94 100644
 +{
 +	bool wakeup;
 +
-+	if (!g_ts_module || !g_ts_module->get_vaild_tp_name ||
-+	    !g_ts_module->is_gesture_wakeup)
++	if (!ts_core_vaild_tp_is("axs_ts"))
 +		return false;
-+	printk("%s, get_vaild_tp_name = %s\n", __func__,
-+		g_ts_module->get_vaild_tp_name());
-+	if (strcmp("axs_ts", g_ts_module->get_vaild_tp_name()))
-+		return false;
-+	wakeup = g_ts_module->is_gesture_wakeup();
-+	printk("%s, g_ts_module->is_gesture_wakeup = %d\n", __func__, wakeup);
++	wakeup = ts_core_gesture_wakeup();
++	printk("%s, ts_core_gesture_wakeup = %d\n", __func__, wakeup);
 +	return wakeup;
 +}
 +
@@ -93,7 +98,7 @@ index 09419692..c61e6f94 100644
  
  	if (!gpio_is_valid(r_config->reset_gpio))
  		goto skip_reset_gpio;
-@@ -289,6 +337,27 @@ static int dsi_panel_reset(struct dsi_panel *panel)
+@@ -289,6 +332,27 @@ static int dsi_panel_reset(struct dsi_panel *panel)
  				(r_config->sequence[i].sleep_ms * 1000) + 100);
  	}
  
@@ -121,7 +126,7 @@ index 09419692..c61e6f94 100644
  skip_reset_gpio:
  	if (gpio_is_valid(panel->bl_config.en_gpio)) {
  		rc = gpio_direction_output(panel->bl_config.en_gpio, 1);
-@@ -395,18 +464,21 @@ exit:
+@@ -395,18 +459,21 @@ exit:
  static int dsi_panel_power_off(struct dsi_panel *panel)
  {
  	int rc = 0;
@@ -148,7 +153,7 @@ index 09419692..c61e6f94 100644
  
  	if (gpio_is_valid(panel->reset_config.lcd_mode_sel_gpio))
  		gpio_set_value(panel->reset_config.lcd_mode_sel_gpio, 0);
-@@ -2385,14 +2457,16 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
+@@ -2385,14 +2452,16 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
  	int rc = 0;
  	const char *data;
  	struct dsi_parser_utils *utils = &panel->utils;
@@ -166,7 +171,7 @@ index 09419692..c61e6f94 100644
  	}
  
  	panel->reset_config.reset_gpio = utils->get_named_gpio(utils->data,
-@@ -2403,6 +2477,12 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
+@@ -2403,6 +2472,12 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
  			panel->reset_config.reset_gpio);
  	}
  
@@ -179,7 +184,7 @@ index 09419692..c61e6f94 100644
  	panel->reset_config.disp_en_gpio = utils->get_named_gpio(utils->data,
  						"qcom,5v-boost-gpio",
  						0);
-@@ -3728,6 +3808,9 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
+@@ -3728,6 +3803,9 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
  
  	drm_panel_add(&panel->drm_panel);
  
@@ -189,7 +194,7 @@ index 09419692..c61e6f94 100644
  	mutex_init(&panel->panel_lock);
  
  	return panel;
-@@ -3738,6 +3821,7 @@ error:
+@@ -3738,6 +3816,7 @@ error:
  
  void dsi_panel_put(struct dsi_panel *panel)
  {
@@ -198,10 +203,10 @@ index 09419692..c61e6f94 100644
  
  	/* free resources allocated for ESD check */
 diff --git a/msm/dsi/dsi_panel.h b/msm/dsi/dsi_panel.h
-index ad1e52c0..7e9d0b0f 100644
+index ad1e52c0..86da3bc8 100644
 --- a/msm/dsi/dsi_panel.h
 +++ b/msm/dsi/dsi_panel.h
-@@ -160,11 +160,35 @@ struct dsi_reset_seq {
+@@ -160,11 +160,42 @@ struct dsi_reset_seq {
  	u32 sleep_ms;
  };
  
@@ -227,6 +232,13 @@ index ad1e52c0..7e9d0b0f 100644
 +	bool is_abnormal;
 +	bool is_report_abnormal;
 +};
++
++/*
++ * FiiO M21 rebuild (fiio_primary_modules): the selected touch panel is
++ * <name> / waits for a wake-up gesture, answered under the touch core's lock
++ */
++bool ts_core_vaild_tp_is(const char *name);
++bool ts_core_gesture_wakeup(void);
 +
  struct dsi_panel_reset_config {
  	struct dsi_reset_seq *sequence;

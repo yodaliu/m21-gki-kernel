@@ -36,7 +36,15 @@ struct ts_public_data {
 };
 
 void ts_core_set_vaild_tp(struct ts_device *_ts_device, bool vaild);
+/* after a successful probe: until then ts_core does not call the selected panel */
+void ts_core_set_vaild_tp_ready(struct ts_device *_ts_device);
 struct ts_device *ts_core_get_vaild_tp(void);
+/* the current driver, kept until ts_core_release_vaild_tp() (always call it, also for NULL) */
+struct ts_device *ts_core_hold_vaild_tp(void);
+void ts_core_release_vaild_tp(void);
+/* for msm_drm: the selected and ready panel is <name> / waits for a wake-up gesture */
+bool ts_core_vaild_tp_is(const char *name);
+bool ts_core_gesture_wakeup(void);
 struct i2c_client;
 int try_to_ping(struct i2c_client *client, struct ts_device *ts_device);
 

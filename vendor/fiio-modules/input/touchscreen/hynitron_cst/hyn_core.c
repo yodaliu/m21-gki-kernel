@@ -659,23 +659,14 @@ static int hyn_sw_hold_notifier_callback(struct notifier_block *nb,
 }
 
 static int hyn_ts_remove(struct i2c_client *client);
-static int hyn_ts_probe(struct i2c_client *client, const struct i2c_device_id *id)
+/* the panel is selected (try_to_ping) but not yet reachable from ts_core */
+static int hyn_ts_probe_panel(struct i2c_client *client)
 {
     int ret = 0;
     u16 bus_type;
     struct hyn_ts_data *ts_data = 0;
 
-    HYN_ENTER();
-    HYN_INFO(HYN_DRIVER_VERSION);
-    if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
-        HYN_ERROR("I2C not supported");
-        return -ENODEV;
-    }
     bus_type = BUS_I2C;
-    if (try_to_ping(client, &hyn_ts_device)) {
-        HYN_INFO("not this touchscreen");
-        return -ENXIO;
-    }
     if(!IS_ERR_OR_NULL(hyn_data)){
         HYN_ERROR("other dev is insmode");
         return -ENOMEM;
@@ -802,7 +793,12 @@ static int hyn_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
 
 #if HYN_POWER_ON_UPDATA
     if(ts_data->need_updata_fw){
-        queue_work(ts_data->hyn_workqueue,&ts_data->work_updata_fw);
+        /*
+         * Not on hyn_workqueue: the IRQ thread flushes that queue, and the
+         * update calls disable_irq(), which waits for the IRQ thread, so
+         * an interrupt at the start of an update deadlocked both (stock).
+         */
+        queue_work(system_long_wq,&ts_data->work_updata_fw);
     }
 #endif
     return 0;
@@ -811,19 +807,74 @@ FREE_RESOURCE:
     return -1;
 }
 
+/*
+ * FiiO M21 rebuild: ts_core reaches the panel only after the whole probe
+ * succeeded, and every failure withdraws the selection. Stock selected it in
+ * try_to_ping() for good: an early failure (no memory) left it selected and
+ * every later probe was refused, and ts_core could call screen_off while
+ * hyn_fun and the input device were still unset.
+ */
+static int hyn_ts_probe(struct i2c_client *client, const struct i2c_device_id *id)
+{
+    int ret;
+
+    HYN_ENTER();
+    HYN_INFO(HYN_DRIVER_VERSION);
+    if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
+        HYN_ERROR("I2C not supported");
+        return -ENODEV;
+    }
+    if (try_to_ping(client, &hyn_ts_device)) {
+        HYN_INFO("not this touchscreen");
+        return -ENXIO;
+    }
+    ret = hyn_ts_probe_panel(client);
+    if (ret)
+        ts_core_set_vaild_tp(&hyn_ts_device, false);
+    else
+        ts_core_set_vaild_tp_ready(&hyn_ts_device);
+    return ret;
+}
+
 
 static int hyn_ts_remove(struct i2c_client *client)
 {
     struct hyn_ts_data *ts_data = hyn_data;
     HYN_ENTER();
     if(!IS_ERR_OR_NULL(ts_data)){
+        /*
+         * 1. the entry points that queue work or touch the chip: ts_core
+         *    (screen_off/gesture from msm_drm and sysfs), the HOLD notifier,
+         *    sysfs and the debug tool. Stock left ts_core pointing here until
+         *    the very end.
+         */
+        if(hyn_ts_device.used){
+            ts_core_set_vaild_tp(&hyn_ts_device, false);
+            hyn_ts_device.used = false;
+        }
         if (ts_data->sw_hold_registered) {
             fiio_unregister_client(notifier_sw_hold, &ts_data->sw_hold_notifier);
             ts_data->sw_hold_registered = 0;
         }
+        hyn_release_sysfs(ts_data);
+#if (HYN_APK_DEBUG_EN)
+        hyn_tool_fs_exit();
+#endif
         /*
-         * The IRQ thread flushes hyn_workqueue: free (and so wait for) the IRQ
-         * before the queue goes away. Stock destroyed the queue first.
+         * 2. the work that re-enables the IRQ (firmware update, resume, ESD
+         *    recovery) and the gesture debug work, while the IRQ still exists
+         */
+        if (ts_data->hyn_workqueue){
+            hyn_cancel_gesture_debug_work(ts_data);
+            hyn_esdcheck_switch(ts_data,DISABLE);
+            cancel_delayed_work_sync(&ts_data->esdcheck_work);
+            cancel_work_sync(&ts_data->work_updata_fw);
+            cancel_work_sync(&ts_data->work_resume);
+        }
+        /*
+         * 3. the IRQ: free_irq() waits for the IRQ thread, which flushes
+         *    hyn_workqueue, so this comes before the queue goes away (stock
+         *    destroyed the queue first)
          */
         if(ts_data->irq_requested){
             hyn_irq_wake_set(ts_data, 0);
@@ -831,25 +882,17 @@ static int hyn_ts_remove(struct i2c_client *client)
             free_irq(ts_data->gpio_irq, ts_data);
             ts_data->irq_requested = 0;
         }
+        /* 4. the report work the IRQ queued, then the queue */
         if (ts_data->hyn_workqueue){
-            hyn_cancel_gesture_debug_work(ts_data);
-            hyn_esdcheck_switch(ts_data,DISABLE);
-            cancel_delayed_work_sync(&ts_data->esdcheck_work);
             cancel_work_sync(&ts_data->work_report);
-            cancel_work_sync(&ts_data->work_updata_fw);
-            cancel_work_sync(&ts_data->work_resume);
             destroy_workqueue(ts_data->hyn_workqueue);
             ts_data->hyn_workqueue = NULL;
         }
         HYN_INFO("ts_remove1");
-#if (HYN_APK_DEBUG_EN)
-        hyn_tool_fs_exit();
-#endif
         hyn_proximity_exit();
 #if (HYN_GESTURE_EN)
         hyn_gesture_exit(ts_data);
 #endif
-        hyn_release_sysfs(ts_data);
         HYN_INFO("ts_remove2");
         HYN_INFO("ts_remove3");
         if(!IS_ERR_OR_NULL(ts_data->input_dev)){
@@ -871,10 +914,6 @@ static int hyn_ts_remove(struct i2c_client *client)
         HYN_INFO("ts_remove6");
         kfree(ts_data);
         hyn_data = NULL;
-        if(hyn_ts_device.used){
-            ts_core_set_vaild_tp(&hyn_ts_device, false);
-            hyn_ts_device.used = false;
-        }
         HYN_INFO("ts_remove7");
     }
     return 0;

@@ -32,5 +32,7 @@ int fiio_device_register(struct fiio_device_driver *drv);
 void fiio_device_unregister(struct fiio_device_driver *drv);
 struct fiio_device_driver *fiio_device_get_by_name(const char *name);
 void *fiio_device_get_data_by_name(const char *name);
+/* FiiO M21 rebuild: runs every registered driver's load_work (fiio_load); see fiio_device.c */
+int fiio_device_load_all(void);
 
 #endif

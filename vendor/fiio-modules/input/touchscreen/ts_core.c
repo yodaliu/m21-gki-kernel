@@ -37,37 +37,37 @@ static struct ts_core_pdata *g_data;
  * call, not taken from device_used, which still points into a touchscreen
  * module after that module is unloaded.
  */
-static struct ts_device *ts_core_used(void)
-{
-	return ts_core_get_vaild_tp();
-}
-
+/*
+ * Every call into the touch driver happens between ts_core_hold_vaild_tp()
+ * and ts_core_release_vaild_tp(): a driver being removed waits in
+ * ts_core_set_vaild_tp() until such calls have returned.
+ */
+/*
+ * A copy: ts->name is in the panel module, which can go away once the lock
+ * is released (stock returned ts->name itself).
+ */
 static char *get_vaild_tp_name(void)
 {
-	struct ts_device *ts = ts_core_used();
+	static char name[sizeof(((struct ts_device *)0)->name)];
+	struct ts_device *ts = ts_core_hold_vaild_tp();
 
-	if (!ts)
-		return "";
-
-	return ts->name;
+	strscpy(name, ts ? ts->name : "", sizeof(name));
+	ts_core_release_vaild_tp();
+	return name;
 }
 
 static bool is_gesture_wakeup(void)
 {
-	struct ts_device *ts = ts_core_used();
-
-	if (!ts || !ts->get_gesture_enable)
-		return false;
-
-	return ts->get_gesture_enable();
+	return ts_core_gesture_wakeup();
 }
 
 static ssize_t touchscreen_name_show(struct device *dev, struct device_attribute *attr,
 				     char *buf)
 {
-	struct ts_device *ts = ts_core_used();
+	struct ts_device *ts = ts_core_hold_vaild_tp();
 
 	sprintf(buf, "%s\n", ts ? ts->name : "NULL");
+	ts_core_release_vaild_tp();
 
 	return strlen(buf) + 2;
 }
@@ -75,7 +75,7 @@ static ssize_t touchscreen_name_show(struct device *dev, struct device_attribute
 static ssize_t gesture_enable_store(struct device *dev, struct device_attribute *attr,
 				    const char *buf, size_t size)
 {
-	struct ts_device *ts = ts_core_used();
+	struct ts_device *ts = ts_core_hold_vaild_tp();
 
 	if (ts && ts->gesture_enable) {
 		if (buf[0] == '0') {
@@ -86,6 +86,7 @@ static ssize_t gesture_enable_store(struct device *dev, struct device_attribute 
 			ts->gesture_enable(true);
 		}
 	}
+	ts_core_release_vaild_tp();
 
 	return size;
 }
@@ -93,7 +94,7 @@ static ssize_t gesture_enable_store(struct device *dev, struct device_attribute 
 static ssize_t screen_off_store(struct device *dev, struct device_attribute *attr,
 				const char *buf, size_t size)
 {
-	struct ts_device *ts = ts_core_used();
+	struct ts_device *ts = ts_core_hold_vaild_tp();
 
 	if (ts && ts->screen_off) {
 		if (buf[0] == '0') {
@@ -104,6 +105,7 @@ static ssize_t screen_off_store(struct device *dev, struct device_attribute *att
 			ts->screen_off(true);
 		}
 	}
+	ts_core_release_vaild_tp();
 
 	return size;
 }
@@ -216,6 +218,8 @@ static int ts_core_driver_remove(struct platform_device *pdev)
 {
 	fiio_device_attribute_unregister(ts_core_attributes);
 	fiio_device_unregister(&ts_device_driver);
+	/* FiiO M21 rebuild: the retry that ts_core_load_work() may have queued (stock left it) */
+	cancel_delayed_work_sync(&g_data->load_work);
 
 	return 0;
 }

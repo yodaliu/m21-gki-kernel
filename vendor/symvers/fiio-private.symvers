@@ -1,3 +1,5 @@
 0x1a6b1190	fiio_device_register	fiio_primary_modules	EXPORT_SYMBOL	
 0x68f88d37	fiio_device_unregister	fiio_primary_modules	EXPORT_SYMBOL	
 0x6239e7b9	fiio_device_get_data_by_name	fiio_primary_modules	EXPORT_SYMBOL	
+0xc78cb804	ts_core_vaild_tp_is	fiio_primary_modules	EXPORT_SYMBOL	
+0x8cb9229d	ts_core_gesture_wakeup	fiio_primary_modules	EXPORT_SYMBOL	

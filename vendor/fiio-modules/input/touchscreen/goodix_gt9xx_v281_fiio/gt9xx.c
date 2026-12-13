@@ -2025,17 +2025,12 @@ static void gtp_shutdown(struct i2c_client *client)
 	return;
 }
 
-static int gtp_probe(struct i2c_client *client, const struct i2c_device_id *id)
+/* the panel is selected (try_to_ping) but not yet reachable from ts_core */
+static int gtp_probe_panel(struct i2c_client *client)
 {
 	int ret = -1;
 	struct goodix_ts_data *ts;
 	struct goodix_ts_platform_data *pdata;
-
-	pr_err("[gt9xx]: [%s] enter!\n", __func__);
-	if (try_to_ping(client, &gt9xx_v281_device)) {
-		printk("[%s] not this touchscreen!", __func__);
-		return -ENXIO;
-	}
 
 	/* do NOT remove these logs */
 	dev_info(&client->dev, "GTP Driver Version: %s\n", GTP_DRIVER_VERSION);
@@ -2179,7 +2174,7 @@ static int gtp_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	ret = gtp_create_file(ts);
 	if (ret) {
 		dev_info(&client->dev, "Failed create attributes file");
-		goto exit_unreg_input_dev;
+		goto exit_free_irq;
 	}
 
 	gtp_esd_init(ts);
@@ -2199,6 +2194,17 @@ static int gtp_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	pr_err("[gt9xx]: [%s] exit!\n", __func__);
 	return 0;
 
+exit_free_irq:
+	/*
+	 * FiiO M21 rebuild: stop the event source before ts goes away (stock
+	 * went straight to exit_unreg_input_dev and left the IRQ or the poll
+	 * timer running on freed memory); use_irq says which one gtp_request_irq()
+	 * set up
+	 */
+	if (ts->pdata->use_irq)
+		free_irq(client->irq, ts);
+	else
+		hrtimer_cancel(&ts->timer);
 exit_unreg_input_dev:
 	input_unregister_device(ts->input_dev);
 exit_free_io_port:
@@ -2220,9 +2226,39 @@ exit_free_client_data:
 	return ret;
 }
 
+/*
+ * FiiO M21 rebuild: ts_core reaches the panel only after the whole probe
+ * succeeded, and every failure withdraws the selection (stock selected it in
+ * try_to_ping() for good, also when the probe then failed).
+ */
+static int gtp_probe(struct i2c_client *client, const struct i2c_device_id *id)
+{
+	int ret;
+
+	pr_err("[gt9xx]: [%s] enter!\n", __func__);
+	if (try_to_ping(client, &gt9xx_v281_device)) {
+		printk("[%s] not this touchscreen!", __func__);
+		return -ENXIO;
+	}
+	ret = gtp_probe_panel(client);
+	if (ret)
+		ts_core_set_vaild_tp(&gt9xx_v281_device, false);
+	else
+		ts_core_set_vaild_tp_ready(&gt9xx_v281_device);
+	return ret;
+}
+
 static int gtp_drv_remove(struct i2c_client *client)
 {
 	struct goodix_ts_data *ts = i2c_get_clientdata(client);
+
+	/*
+	 * FiiO M21 rebuild: withdraw from ts_core first, which waits for the
+	 * gesture and screen-off calls already running, then drop the pointer
+	 * they use. Stock did this only at module exit, after ts was freed.
+	 */
+	ts_core_set_vaild_tp(&gt9xx_v281_device, false);
+	g_gt9xx_ts = NULL;
 
 	fiio_unregister_client(notifier_sw_hold, &ts->sw_hold_notifier);
 	gtp_work_control_enable(ts, false);

@@ -83,6 +83,7 @@ struct gw_fpga_plat_data {
 	int gpio_3v3_en;
 	int code_1v8_en;
 	int fpga_pwr_en;
+	unsigned long gpio_owned;	/* FPGA_GPIO_* requested by this probe */
 
 	unsigned char *firmware_buffer_dma;
 };
@@ -100,32 +101,49 @@ struct gw_fpga_device {
 
 static struct gw_fpga_device *g_fpga_device;
 
+/* GPIOs this probe requested (bits of pdata->gpio_owned): exactly these are freed */
+enum { FPGA_GPIO_CS, FPGA_GPIO_PWR, FPGA_GPIO_1V2, FPGA_GPIO_3V3, FPGA_GPIO_1V8 };
+
+#define FPGA_OWNS(pdata, bit) ((pdata)->gpio_owned & BIT(bit))
+
+/*
+ * Only GPIOs this driver requested are driven or read (stock checked only
+ * that the number was valid, so it also drove pins whose request had failed).
+ */
 void fpga_set_power(bool enable)
 {
-	int ret = 0;
+	struct gw_fpga_plat_data *pdata;
 
 	pr_err("%s power = %s", __func__, enable ? "on" : "off");
+	if (!g_fpga_device)	/* not probed, or removed */
+		return;
+	pdata = g_fpga_device->pdata;
 
-	if (gpio_is_valid(g_fpga_device->pdata->fpga_pwr_en)) {
-		gpio_set_value(g_fpga_device->pdata->fpga_pwr_en, enable);
+	if (FPGA_OWNS(pdata, FPGA_GPIO_PWR)) {
+		gpio_set_value(pdata->fpga_pwr_en, enable);
 	} else {
-		gpio_set_value(g_fpga_device->pdata->gpio_1v2_en, enable);
-		gpio_set_value(g_fpga_device->pdata->gpio_3v3_en, enable);
-		gpio_set_value(g_fpga_device->pdata->code_1v8_en, enable);
+		if (FPGA_OWNS(pdata, FPGA_GPIO_1V2))
+			gpio_set_value(pdata->gpio_1v2_en, enable);
+		if (FPGA_OWNS(pdata, FPGA_GPIO_3V3))
+			gpio_set_value(pdata->gpio_3v3_en, enable);
+		if (FPGA_OWNS(pdata, FPGA_GPIO_1V8))
+			gpio_set_value(pdata->code_1v8_en, enable);
 	}
-
-	(void)ret;
 }
 EXPORT_SYMBOL_GPL(fpga_set_power);
 
 bool fpga_get_power(void)
 {
-	int value;
+	struct gw_fpga_plat_data *pdata;
+	int value = 0;
 
-	if (gpio_is_valid(g_fpga_device->pdata->fpga_pwr_en))
-		value = gpio_get_value(g_fpga_device->pdata->fpga_pwr_en);
-	else
-		value = gpio_get_value(g_fpga_device->pdata->gpio_3v3_en);
+	if (!g_fpga_device)
+		return false;
+	pdata = g_fpga_device->pdata;
+	if (FPGA_OWNS(pdata, FPGA_GPIO_PWR))
+		value = gpio_get_value(pdata->fpga_pwr_en);
+	else if (FPGA_OWNS(pdata, FPGA_GPIO_3V3))
+		value = gpio_get_value(pdata->gpio_3v3_en);
 
 	pr_err("%s power = %s\n", __func__, value == 1 ? "on" : "off");
 
@@ -133,63 +151,94 @@ bool fpga_get_power(void)
 }
 EXPORT_SYMBOL_GPL(fpga_get_power);
 
+/*
+ * Request an output driven low. Stock freed the GPIO also when the request
+ * had failed; here a GPIO counts as ours only if both steps succeeded.
+ */
+static int fpga_gpio_out(struct gw_fpga_plat_data *pdata, int gpio, int bit, const char *label)
+{
+	int ret = gpio_request(gpio, label);
+
+	if (ret) {
+		pr_err("%s request failed: %d\n", label, ret);
+		return ret;
+	}
+	ret = gpio_direction_output(gpio, 0);
+	if (ret) {
+		pr_err("%s direction failed: %d\n", label, ret);
+		gpio_free(gpio);
+		return ret;
+	}
+	pdata->gpio_owned |= BIT(bit);
+	pr_err("%s: %s = %d\n", __func__, label, gpio);
+	return 0;
+}
+
+static void fpga_gpio_release(struct gw_fpga_plat_data *pdata)
+{
+	if (pdata->gpio_owned & BIT(FPGA_GPIO_CS))
+		gpio_free(pdata->fpga_cs);
+	if (pdata->gpio_owned & BIT(FPGA_GPIO_PWR))
+		gpio_free(pdata->fpga_pwr_en);
+	if (pdata->gpio_owned & BIT(FPGA_GPIO_1V2))
+		gpio_free(pdata->gpio_1v2_en);
+	if (pdata->gpio_owned & BIT(FPGA_GPIO_3V3))
+		gpio_free(pdata->gpio_3v3_en);
+	if (pdata->gpio_owned & BIT(FPGA_GPIO_1V8))
+		gpio_free(pdata->code_1v8_en);
+	pdata->gpio_owned = 0;
+}
+
+/*
+ * A GPIO whose controller is not there yet defers the probe.
+ * The power GPIOs are optional, as in stock: one missing from the DT is
+ * skipped, and one that cannot be requested is logged and never driven
+ * (fpga_set_power() uses only the GPIOs in pdata->gpio_owned). The probe goes
+ * on either way; the FPGA is then not powered through that GPIO.
+ */
 static int fpga_init_gpio(struct gw_fpga_device *data, struct device_node *np)
 {
+	struct gw_fpga_plat_data *pdata = g_fpga_device->pdata;
 	int ret = 0;
 
-	g_fpga_device->pdata->fpga_pwr_en = of_get_named_gpio(np, "gpio,fpga_pwr_en", 0);
-	if (gpio_is_valid(g_fpga_device->pdata->fpga_pwr_en)) {
-		ret = gpio_request(g_fpga_device->pdata->fpga_pwr_en, "fpga_pwr_en");
-		if (ret) {
-			gpio_free(g_fpga_device->pdata->fpga_pwr_en);
-			pr_err(KERN_ERR "fpga_pwr_en request failed!!\n");
-		} else {
-			pr_err("%s: fpga_pwr_en = %d\n", __func__, g_fpga_device->pdata->fpga_pwr_en);
-			gpio_direction_output(g_fpga_device->pdata->fpga_pwr_en, 0);
-		}
-	} else {
+	pdata->fpga_pwr_en = of_get_named_gpio(np, "gpio,fpga_pwr_en", 0);
+	if (pdata->fpga_pwr_en == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
+	if (gpio_is_valid(pdata->fpga_pwr_en))
+		fpga_gpio_out(pdata, pdata->fpga_pwr_en, FPGA_GPIO_PWR, "fpga_pwr_en");
+	else
 		pr_err("%s fpga_pwr_en not found!!\n", __func__);
-	}
 
-	g_fpga_device->pdata->gpio_1v2_en = of_get_named_gpio(np, "gpio,fpga_1v2_en", 0);
-	if (gpio_is_valid(g_fpga_device->pdata->gpio_1v2_en)) {
-		ret = gpio_request(g_fpga_device->pdata->gpio_1v2_en, "fpga_1v2_en");
-		if (ret) {
-			gpio_free(g_fpga_device->pdata->gpio_1v2_en);
-			pr_err(KERN_ERR "fpga_1v2_en request failed!!\n");
+	pdata->gpio_1v2_en = of_get_named_gpio(np, "gpio,fpga_1v2_en", 0);
+	if (pdata->gpio_1v2_en == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
+	if (gpio_is_valid(pdata->gpio_1v2_en)) {
+		ret = fpga_gpio_out(pdata, pdata->gpio_1v2_en, FPGA_GPIO_1V2, "fpga_1v2_en");
+		if (ret)
 			return ret;
-		}
-		pr_err("%s: fpga_1v2_en = %d\n", __func__, g_fpga_device->pdata->gpio_1v2_en);
-		gpio_direction_output(g_fpga_device->pdata->gpio_1v2_en, 0);
 	} else {
 		pr_err("%s fpga_1v2_en not found!!\n", __func__);
 	}
 
-	g_fpga_device->pdata->gpio_3v3_en = of_get_named_gpio(np, "gpio,fpga_3v3_en", 0);
-	if (gpio_is_valid(g_fpga_device->pdata->gpio_3v3_en)) {
-		ret = gpio_request(g_fpga_device->pdata->gpio_3v3_en, "fpga_3v3_en");
-		if (ret) {
-			gpio_free(g_fpga_device->pdata->gpio_3v3_en);
-			pr_err(KERN_ERR "fpga_3v3_en request failed!!\n");
+	pdata->gpio_3v3_en = of_get_named_gpio(np, "gpio,fpga_3v3_en", 0);
+	if (pdata->gpio_3v3_en == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
+	if (gpio_is_valid(pdata->gpio_3v3_en)) {
+		ret = fpga_gpio_out(pdata, pdata->gpio_3v3_en, FPGA_GPIO_3V3, "fpga_3v3_en");
+		if (ret)
 			return ret;
-		}
-		pr_err("%s: fpga_3v3_en = %d\n", __func__, g_fpga_device->pdata->gpio_3v3_en);
-		gpio_direction_output(g_fpga_device->pdata->gpio_3v3_en, 0);
-		pr_err("value :  %d\n", gpio_get_value(g_fpga_device->pdata->gpio_3v3_en));
+		pr_err("value :  %d\n", gpio_get_value(pdata->gpio_3v3_en));
 	} else {
 		pr_err("%s fpga_3v3_en not found!!\n", __func__);
 	}
 
-	g_fpga_device->pdata->code_1v8_en = of_get_named_gpio(np, "gpio,code_1v8_en", 0);
-	if (gpio_is_valid(g_fpga_device->pdata->code_1v8_en)) {
-		ret = gpio_request(g_fpga_device->pdata->code_1v8_en, "code_1v8_en");
-		if (ret) {
-			gpio_free(g_fpga_device->pdata->code_1v8_en);
-			pr_err(KERN_ERR "code_1v8_en request failed!!\n");
+	pdata->code_1v8_en = of_get_named_gpio(np, "gpio,code_1v8_en", 0);
+	if (pdata->code_1v8_en == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
+	if (gpio_is_valid(pdata->code_1v8_en)) {
+		ret = fpga_gpio_out(pdata, pdata->code_1v8_en, FPGA_GPIO_1V8, "code_1v8_en");
+		if (ret)
 			return ret;
-		}
-		pr_err("%s: code_1v8_en = %d\n", __func__, g_fpga_device->pdata->code_1v8_en);
-		gpio_direction_output(g_fpga_device->pdata->code_1v8_en, 0);
 	} else {
 		pr_err("%s code_1v8_en not found!!\n", __func__);
 	}
@@ -204,7 +253,7 @@ static int gw_spi_gpio_setup(int gpio, bool config, int dir, int state)
 	unsigned char buf[20];
 
 	if (config) {
-		snprintf(buf, PAGE_SIZE, "gw_spi_gpio_%u\n", gpio);
+		snprintf(buf, sizeof(buf), "gw_spi_gpio_%u\n", gpio);
 
 		retval = gpio_request(gpio, buf);
 		if (retval) {
@@ -218,6 +267,7 @@ static int gw_spi_gpio_setup(int gpio, bool config, int dir, int state)
 			retval = gpio_direction_output(gpio, state);
 		if (retval) {
 			printk(KERN_ERR "%s: Failed to set gpio %d direction", __func__, gpio);
+			gpio_free(gpio);
 			return retval;
 		}
 	} else {
@@ -236,6 +286,7 @@ static int gw_spi_config_gpio(struct gw_fpga_plat_data *pdata)
 		dev_err(pdata->dev, "%s: Failed to configure Led PWM GPIO\n", __func__);
 		goto err_gpio_cs;
 	}
+	pdata->gpio_owned |= BIT(FPGA_GPIO_CS);
 
 	return 0;
 
@@ -316,7 +367,7 @@ static void sspi_set_cs(struct gw_fpga_plat_data *pdata, int level)
 {
 	unsigned char data = 0;
 
-	if (gpio_is_valid(pdata->fpga_cs)) {
+	if (FPGA_OWNS(pdata, FPGA_GPIO_CS)) {
 		if (level) {
 			gpio_set_value(pdata->fpga_cs, 1);
 			fiio_spi_write(pdata->spi_dev, &data, 1);
@@ -988,10 +1039,26 @@ static int gw_spi_probe(struct spi_device *spi)
 
 	pdata->fpga_cs = of_get_named_gpio(np, "qcom,fpga-cs-pin", 0);
 	pr_err("fpga_cs = %d \n", pdata->fpga_cs);
-	if (pdata->fpga_cs >= 0)
-		retval = gw_spi_config_gpio(pdata);
+	/*
+	 * The chip select is required when the DT names one: without it no SPI
+	 * transfer reaches the FPGA. A lookup error (-EPROBE_DEFER while the GPIO
+	 * controller is not there yet) fails the probe with that error; stock
+	 * went on without a chip select.
+	 */
+	if (of_find_property(np, "qcom,fpga-cs-pin", NULL)) {
+		ret = gpio_is_valid(pdata->fpga_cs) ? gw_spi_config_gpio(pdata) :
+		      pdata->fpga_cs < 0 ? pdata->fpga_cs : -EINVAL;
+		if (ret) {
+			dev_err(dev, "FPGA chip select: %d\n", ret);
+			goto err_free;
+		}
+	}
 
 	ret = fpga_init_gpio(fpga_device, np);
+	if (ret == -EPROBE_DEFER)
+		goto err_free;
+	if (ret)
+		dev_err(dev, "FPGA power GPIOs: %d\n", ret);
 
 	name = of_get_property(np, "gw-fpga-fw-name", NULL);
 	if (name)
@@ -1056,8 +1123,7 @@ static int gw_spi_probe(struct spi_device *spi)
 err_wq:
 	destroy_workqueue(pdata->update_fw_wq);
 err_free:
-	if (gpio_is_valid(pdata->fpga_cs))
-		gpio_free(pdata->fpga_cs);
+	fpga_gpio_release(pdata);
 	g_fpga_device = NULL;
 	kfree(fpga_device);
 	kfree(pdata);
@@ -1088,8 +1154,7 @@ static int gw_spi_remove(struct spi_device *spi)
 
 	kfree(pdata->firmware_buffer);
 	kfree(pdata->firmware_buffer_dma);
-	if (gpio_is_valid(pdata->fpga_cs))
-		gpio_free(pdata->fpga_cs);
+	fpga_gpio_release(pdata);
 	kfree(fpga_device);
 	kfree(pdata);
 
