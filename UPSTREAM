@@ -8,5 +8,5 @@ KMI_GENERATION=8
 LOCALVERSION=-m21
 # KernelSU built in by scripts/build.sh KSU=1 (https://kernelsu.org)
 KSU_URL=https://github.com/tiann/KernelSU.git
-KSU_TAG=v3.3.1
-KSU_COMMIT=0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d
+KSU_TAG=v3.3.2
+KSU_COMMIT=fdd2012b811825045f757d6dc502707558f140f7
