@@ -42,10 +42,10 @@ index 7ec7e56de..acf34a311 100644
  #define SNDRV_PCM_FMTBIT_S8		_SNDRV_PCM_FMTBIT(S8)
  #define SNDRV_PCM_FMTBIT_U8		_SNDRV_PCM_FMTBIT(U8)
 diff --git a/sound/core/pcm_native.c b/sound/core/pcm_native.c
-index 457a20a2c..b6ad3ace8 100644
+index c5a08ba0e..2a788c3b8 100644
 --- a/sound/core/pcm_native.c
 +++ b/sound/core/pcm_native.c
-@@ -2488,7 +2488,8 @@ static int snd_pcm_hw_rule_sample_bits(struct snd_pcm_hw_params *params,
+@@ -2498,7 +2498,8 @@ static int snd_pcm_hw_rule_sample_bits(struct snd_pcm_hw_params *params,
  
  static const unsigned int rates[] = {
  	5512, 8000, 11025, 16000, 22050, 32000, 44100,
@@ -55,6 +55,3 @@ index 457a20a2c..b6ad3ace8 100644
  };
  
  const struct snd_pcm_hw_constraint_list snd_pcm_known_rates = {
--- 
-2.52.0
-

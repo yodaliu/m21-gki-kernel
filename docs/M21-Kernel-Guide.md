@@ -45,10 +45,10 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 項目 | 內容 |
 |---|---|
-| kernel 源碼 | ACK 開發分支 `android13-5.15`，commit `066e7fc4f2dc86811e84d673b3f9a3955c6c569c`（Linux 5.15.223，KMI generation 8），記錄在 repo 的 `UPSTREAM`。第 8 節的除錯是在較早的 `3540cf72`（5.15.220）上做的，結論同樣適用 |
+| kernel 源碼 | ACK 開發分支 `android13-5.15`，commit `a46dd4fc014978d9b0555bef8f82137db21bf1e0`（Linux 5.15.227，KMI generation 8），記錄在 repo 的 `UPSTREAM`。第 8 節的除錯是在較早的 `3540cf72`（5.15.220）上做的，結論同樣適用 |
 | 編譯器 | AOSP prebuilt clang r450784e（clang 14.0.7），與原廠相同 |
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`**，並比照原廠內建 NTFS（唯讀）與 Quectel 資訊驅動 |
-| 源碼補丁 | ① `extract-cert.c`：OpenSSL 3 相容 ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 ⑤–⑪ FiiO 在 kernel 本體的其他修改（見 2.5 節） |
+| 源碼補丁 | ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 ⑤–⑪ FiiO 在 kernel 本體的其他修改（見 2.5 節） |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
 | 實測結果 | 見 1.1 節 |
 
@@ -232,16 +232,11 @@ head -3 m21-kernel-config.txt     # 應出現 "Linux/arm64 5.15.41 Kernel Config
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common 066e7fc4f2dc86811e84d673b3f9a3955c6c569c
+git fetch --depth 1 https://android.googlesource.com/kernel/common a46dd4fc014978d9b0555bef8f82137db21bf1e0
 git checkout -q --detach FETCH_HEAD
 ```
 
-**補丁 1：`scripts/extract-cert.c`**
-OpenSSL 3.5 已不再宣告 ENGINE API，host 工具會編譯失敗。把 pkcs11 分支的條件改成：
-
-```c
-#if defined(OPENSSL_IS_BORINGSSL) || OPENSSL_VERSION_NUMBER >= 0x30000000L
-```
+**補丁 1（已移除）**：讓 `scripts/extract-cert.c` 能用 OpenSSL 3 編譯。上游從 5.15.227 起自己支援 OpenSSL 3，不再需要；其他補丁的編號不變。
 
 **補丁 2：VFS 導出命名空間（比照原廠）**
 

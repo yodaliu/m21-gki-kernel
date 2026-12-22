@@ -45,10 +45,10 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 | Item | Details |
 |---|---|
-| Kernel source | ACK development branch `android13-5.15`, commit `066e7fc4f2dc86811e84d673b3f9a3955c6c569c` (Linux 5.15.223, KMI generation 8), recorded in the repository's `UPSTREAM`. The debugging in Section 8 was done on the earlier `3540cf72` (5.15.220); its conclusions still apply |
+| Kernel source | ACK development branch `android13-5.15`, commit `a46dd4fc014978d9b0555bef8f82137db21bf1e0` (Linux 5.15.227, KMI generation 8), recorded in the repository's `UPSTREAM`. The debugging in Section 8 was done on the earlier `3540cf72` (5.15.220); its conclusions still apply |
 | Compiler | AOSP prebuilt clang r450784e (clang 14.0.7), the same as stock |
 | Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled**; NTFS (read-only) and the Quectel information driver are built in, as in stock |
-| Source patches | ① `extract-cert.c`: OpenSSL 3 compatibility ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU ⑤–⑪ FiiO's other changes to the kernel itself (see Section 2.5) |
+| Source patches | ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU ⑤–⑪ FiiO's other changes to the kernel itself (see Section 2.5) |
 | Key finding | The stock kernel has the `i2c-gpio` driver built in, but the stock `/proc/config.gz` shows `# CONFIG_I2C_GPIO is not set`. Without this driver, both USB/charging failures and resets during boot occur; see Section 8 |
 | Test results | See Section 1.1 |
 
@@ -232,16 +232,11 @@ Two other ways to obtain it produce exactly the same result:
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common 066e7fc4f2dc86811e84d673b3f9a3955c6c569c
+git fetch --depth 1 https://android.googlesource.com/kernel/common a46dd4fc014978d9b0555bef8f82137db21bf1e0
 git checkout -q --detach FETCH_HEAD
 ```
 
-**Patch 1: `scripts/extract-cert.c`**
-OpenSSL 3.5 no longer declares the ENGINE API, causing the host tool to fail to compile. Change the condition for the pkcs11 branch to:
-
-```c
-#if defined(OPENSSL_IS_BORINGSSL) || OPENSSL_VERSION_NUMBER >= 0x30000000L
-```
+**Patch 1 (dropped)** let `scripts/extract-cert.c` build with OpenSSL 3. Upstream supports OpenSSL 3 itself since 5.15.227, so it is no longer needed; the other patches keep their numbers.
 
 **Patch 2: VFS Export Namespaces (Match Stock)**
 
