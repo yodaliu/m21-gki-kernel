@@ -91,7 +91,7 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
   - 刪掉單獨的 `export`。audio 的每個子目錄都會自己 include `config/*.conf`，所以刪掉不影響結果。
 - `mmrm-driver/test/`（mmrm_test_module）的原始碼沒有公開，只建置 driver。
 - qcacld 以 `TARGET_BUILD_VARIANT=user` 和 `WLAN_CTRL_NAME=wlan` 建置，與原廠相同：user build 不含 crash inject、pktlog、TX descriptor 重複偵測等除錯功能；`WLAN_CTRL_NAME` 會加入 framework 用來開關 Wi-Fi 的 `qcwlanstate` 字元裝置。
-- msm-kernel 的 `scripts/extract-cert.c` 套用 `patches/0001`，讓主機工具能用 OpenSSL 3 建置。
+- msm-kernel 的 `scripts/extract-cert.c` 套用 `vendor/patches/extract-cert-openssl3.patch`，讓主機工具能用 OpenSSL 3 建置。
 - `build-vendor-modules.sh` 會把 `vendor/patches/<路徑>/` 的 patch 依序套到該 checkout 的工作目錄；已套用過就跳過。
 - msm_drm 導入 FiiO 私有模組的 `fiio_device_register`、`fiio_device_get_data_by_name`，以及修正 bug 後多出的 `fiio_device_unregister`、`ts_core_vaild_tp_is`、`ts_core_gesture_wakeup`（原廠 msm_drm 沒有導入；後兩個只存在於重建的 `fiio_primary_modules`，CRC 取自重建結果）。建置時以 `KBUILD_EXTRA_SYMBOLS` 帶入 `symvers/fiio-private.symvers`，讓 msm_drm 記錄與 `fiio_primary_modules` 相同的 CRC。camera 同樣以 `symvers/quectel.symvers` 解析 gpiolib-quectel、quectel_cci_driver 的導入。
 - `techpacks` 最後建置 `fiio-modules`（複製到工作目錄外）：36 個模組在同一次 Kbuild 中建置，其他模組直接從 `fiio_primary_modules` 解析導入。

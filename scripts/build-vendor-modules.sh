@@ -103,9 +103,9 @@ vendor_patch_link() {
 
 build_kernel() {
   apply_vendor_patches kernel_platform/msm-kernel
-  # extract-cert only: lets the host tool build with OpenSSL 3 (same patch as the M21 kernel)
+  # extract-cert only: lets the host tool build with OpenSSL 3 (ACK has its own fix since 5.15.227, msm-kernel does not)
   # (msm-kernel's extract-cert.c is 7 lines off ACK 5.15.220, hence patch(1) with fuzz, not git apply)
-  local p=$(ls "$HERE"/patches/0001-*.patch)
+  local p=$HERE/vendor/patches/extract-cert-openssl3.patch
   if ! patch -d "$SRC" -p1 -R -F3 --dry-run -s < "$p" >/dev/null 2>&1; then
     patch -d "$SRC" -p1 -F3 -N -s < "$p"
   fi
