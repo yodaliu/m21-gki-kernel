@@ -54,6 +54,3 @@ index f218e72e5..b20806603 100644
  }
  EXPORT_SYMBOL_GPL(usb_remove_hcd);
  
--- 
-2.52.0
-

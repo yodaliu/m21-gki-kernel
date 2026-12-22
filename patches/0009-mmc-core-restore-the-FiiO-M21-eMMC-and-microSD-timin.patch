@@ -102,6 +102,3 @@ index ba028ecf5..97fe448fa 100644
  
  	/*If SPI or used HW busy detection above, then we don't need to poll. */
  	if (((host->caps & MMC_CAP_WAIT_WHILE_BUSY) && use_r1b_resp) ||
--- 
-2.52.0
-

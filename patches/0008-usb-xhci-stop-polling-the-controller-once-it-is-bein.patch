@@ -22,7 +22,7 @@ The timeout is u64 to match xhci_handshake() here.
  3 files changed, 31 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/usb/host/xhci-ring.c b/drivers/usb/host/xhci-ring.c
-index cab1e6aeb..bd6304fec 100644
+index 1ceae7f0c..ae29a84db 100644
 --- a/drivers/usb/host/xhci-ring.c
 +++ b/drivers/usb/host/xhci-ring.c
 @@ -412,13 +412,14 @@ static int xhci_abort_cmd_ring(struct xhci_hcd *xhci, unsigned long flags)
@@ -44,7 +44,7 @@ index cab1e6aeb..bd6304fec 100644
  		xhci_err(xhci, "Abort failed to stop command ring: %d\n", ret);
  		xhci_halt(xhci);
 diff --git a/drivers/usb/host/xhci.c b/drivers/usb/host/xhci.c
-index 251cc3085..2e318d966 100644
+index 7443af9e8..4cc9353de 100644
 --- a/drivers/usb/host/xhci.c
 +++ b/drivers/usb/host/xhci.c
 @@ -84,6 +84,29 @@ int xhci_handshake(void __iomem *ptr, u32 mask, u32 done, u64 timeout_us)
@@ -100,6 +100,3 @@ index 3ea69abff..841dbe74b 100644
  void xhci_quiesce(struct xhci_hcd *xhci);
  int xhci_halt(struct xhci_hcd *xhci);
  int xhci_start(struct xhci_hcd *xhci);
--- 
-2.52.0
-

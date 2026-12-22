@@ -389,6 +389,3 @@ index 000000000..86493ddfc
 +	return 0;
 +}
 +device_initcall(quec_devinfo_init);
--- 
-2.52.0
-

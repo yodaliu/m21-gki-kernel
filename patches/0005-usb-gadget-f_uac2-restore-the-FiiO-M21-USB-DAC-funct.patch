@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Claude Opus 5.5" <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 22:23:38 +0800
-Subject: [PATCH] usb: gadget: f_uac2: restore the FiiO M21 USB DAC
- function
+Subject: [PATCH] usb: gadget: f_uac2: restore the FiiO M21 USB DAC function
 
 USB DAC mode on the FiiO M21 relies on changes the stock kernel
 (5.15.41-android13-8) makes to f_uac2 and u_audio. With the upstream
@@ -2488,6 +2487,3 @@ index a73b35774..a99a75aa6 100644
 +}
 +
  #endif
--- 
-2.52.0
-

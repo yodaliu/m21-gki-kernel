@@ -312,6 +312,3 @@ index 92710f271..a31958af5 100644
  		usb_driver_release_interface(driver, intf);
  	}
  
--- 
-2.52.0
-
