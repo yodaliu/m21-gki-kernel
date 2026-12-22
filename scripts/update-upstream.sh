@@ -80,7 +80,9 @@ done
 # write the new series next to the old one; it replaces patches/ only once the config step below passed,
 # so a failure leaves patches/, UPSTREAM and the resume record as they were (re-run with the same <ref>)
 T=$(mktemp -d); NP=$(mktemp -d "$ROOT/patches.new.XXXXXX"); trap 'rm -rf "$T" "$NP"' EXIT
-git -C "$SRC" format-patch -q --zero-commit --no-signature "$NEW..HEAD" -o "$NP"
+# the numbers are kept when a leading patch was dropped (the docs refer to patches by number)
+first=$(basename "$(ls "$ROOT"/patches/*.patch | head -1)"); first=$((10#${first%%-*}))
+git -C "$SRC" format-patch -q -N --start-number "$first" --zero-commit --no-signature "$NEW..HEAD" -o "$NP"
 n_new=$(find "$NP" -name '*.patch' | wc -l)
 [ "$n_new" = "$i" ] || die "format-patch wrote $n_new patches, expected $i"
 
