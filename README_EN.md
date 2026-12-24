@@ -88,7 +88,8 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 - **FW 1.1.1**: the offline verification of its stock modules against this kernel passes; not yet tested on a device.
 - **Patches 0005–0011, slim kernel + built-in KernelSU + FW 1.1.1 rebuilt modules**: 310 modules load, 0 boot WARNINGs. In USB DAC mode (with `m21-uac-fix`) Windows plays sound, PCM rate changes from 44.1k to 384k work, and DoP DSD64 switches the output to DSD; `/proc/quec_*`, NTFS and microSD (detected about 10 s into boot) work.
 - **USB DAC limitations**: like stock, the M21 offers the computer rates up to 384 kHz only and takes the rate from the size of the first packet. If the computer resamples the audio (for example Windows shared mode fixed at 384 kHz), DoP DSD128 turns into noise; play it through ASIO or WASAPI exclusive mode. The 705.6/768 kHz rates of patch 0006 are converted to 192 kHz before the DAC in local playback, and in USB DAC mode the computer does not send them, so they are not used yet.
-- **Not yet verified**: long suspend/resume and playback runs; DSD128 through ASIO; external USB DACs with a usbfs player app (patch 0010); devices with SELinux enforcing.
+- **Patch 0010, FW 1.1.1 + the 5.15.223 kernel**: tested with a FiiO KA15. When FiiO Music takes the DAC in its exclusive mode (usbfs), the sound card disappears from the system. After a force-stop of FiiO Music the interface goes straight back to `snd-usb-audio` without replugging, and other programs can then play 44.1k to 768k sources (the system sends 384k at most). Only this DAC, and only release by ending the app, were tested.
+- **Not yet verified**: long suspend/resume and playback runs; DSD128 through ASIO; devices with SELinux enforcing.
 
 ## Tracking Upstream
 
