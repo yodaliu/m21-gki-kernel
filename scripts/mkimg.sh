@@ -14,7 +14,7 @@
 # nothing from the firmware is kept in the repo. mmrm_test_module (no source) always stays the stock file,
 # even if VDIST has one; it is blocklisted and never loads. Every other .ko in a repacked partition must be
 # replaced (duplicates included); gw-fpga and hynitron_touch must carry the stock firmware data
-# (scripts/check-module-firmware.py), and scripts/verify-all-modules.py must pass on the packed trees
+# (scripts/module-firmware.py check), and scripts/verify-all-modules.py must pass on the packed trees
 # (SLIM=1 only: the known CRC findings of the stock mmrm_test_module in vendor_dlkm, each with its stock and
 # slim CRC, are tolerated; the regular kernel matches stock and tolerates none) before anything is written
 # to OUT. Nothing is flashed.
@@ -177,7 +177,7 @@ fi
 # when only the .ko files are copied), so check the bytes against the stock modules
 mapfile -t fwko < <(find "$W/vrd" "$W/vendor_dlkm/new" \( -name gw-fpga.ko -o -name hynitron_touch.ko \) | sort)
 [ ${#fwko[@]} -ge 3 ] || die "expected gw-fpga.ko in vendor_boot and vendor_dlkm and hynitron_touch.ko, found: ${fwko[*]}"
-python3 "$HERE/scripts/check-module-firmware.py" "$W/vendor_dlkm/root" "${fwko[@]}" \
+python3 "$HERE/scripts/module-firmware.py" check "$W/vendor_dlkm/root" "${fwko[@]}" \
   || die "firmware data check failed: rebuild with the stock modules under \$VWORK/stock"
 for b in $ALLOW_STOCK; do   # tolerated only while the device blocklists it
   grep -rqx "blocklist ${b%.ko}" "$W/vendor_dlkm/new" --include=modules.blocklist \

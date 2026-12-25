@@ -1,11 +1,14 @@
 #!/bin/bash
-# Rebuild the stock vendor modules of FiiO M21 FW 1.1.1 (305 of 311 the same as 1.1.0 in the compare-vendor-modules.py checks): Qualcomm ones from public sources, FiiO/Quectel ones from vendor/fiio-modules.
+# Rebuild the stock vendor modules of FiiO M21 FW 1.1.1: the Qualcomm ones from public sources, the
+# FiiO/Quectel ones from vendor/fiio-modules.
 #   1. msm-kernel with gki_defconfig + vendor/bengal_GKI.config + vendor/bengal-m21.config  -> in-tree modules
 #   2. each techpack as an external module against that build                                -> techpack modules
 #   3. the FiiO/Quectel modules reconstructed in vendor/fiio-modules (last step of "techpacks")
 # Sources come from scripts/fetch-vendor-sources.sh.  Output: $VOUT/kernel (in-tree) and $VDIST (all .ko).
 # The rebuilt modules are compared with stock (scripts/compare-vendor-modules.py) and carry the fixes in
-# vendor/BUGS.md; the regular M21 kernel also loads the stock ones.  Usage: build-vendor-modules.sh [kernel|techpacks|all]   (default all)
+# vendor/BUGS.md; the regular M21 kernel also loads the stock ones.
+# Usage: build-vendor-modules.sh [kernel|techpacks|all]   (default all)
+# TP_ONLY="audio kgsl": build only these techpacks; the others must be up to date (see tp_inputs), or dist is not touched.
 # SLIM=1: for main's slim kernel (VARIANT=slim scripts/build.sh), whose KMI CRCs differ from stock: also merges
 # vendor/bengal-m21-slim.config and uses vendor/symvers/quectel-slim.symvers; output in $VWORK/{out,dist}-slim.
 # The modules then replace every stock module, so they are needed, not just for comparison.
@@ -103,8 +106,8 @@ vendor_patch_link() {
 
 build_kernel() {
   apply_vendor_patches kernel_platform/msm-kernel
-  # extract-cert only: lets the host tool build with OpenSSL 3 (ACK has its own fix since 5.15.227, msm-kernel does not)
-  # (msm-kernel's extract-cert.c is 7 lines off ACK 5.15.220, hence patch(1) with fuzz, not git apply)
+  # lets the host tool extract-cert build with OpenSSL 3; made against ACK, whose file is a few lines off
+  # msm-kernel's, hence patch(1) with fuzz, not git apply
   local p=$HERE/vendor/patches/extract-cert-openssl3.patch
   if ! patch -d "$SRC" -p1 -R -F3 --dry-run -s < "$p" >/dev/null 2>&1; then
     patch -d "$SRC" -p1 -F3 -N -s < "$p"
@@ -234,22 +237,21 @@ build_techpacks() {
     # without the stock firmware the modules are built for comparison only: the marker follows them into
     # dist and scripts/mkimg.sh refuses to pack them
     local zero_fw=
-    # the FPGA bitstream is FiiO firmware: the repo has a placeholder, the real bytes come from the local stock module
+    # the FPGA bitstream and the touch firmware are not kept in the repo: their headers are generated from the
+    # local stock modules
     gwko=$(find "$VWORK/stock/" -name gw-fpga.ko 2>/dev/null | head -1)
-    if [ -n "$gwko" ]; then
-      python3 "$HERE/scripts/extract-gw-fpga-firmware.py" "$gwko" "$VWORK/fiio-modules/fpga/gowin/gw_fpga_firmware.h"
-    else
+    if [ -z "$gwko" ]; then
       echo "warning: no stock gw-fpga.ko under $VWORK/stock, building gw-fpga with a zero FPGA bitstream" >&2
       zero_fw="gw-fpga.ko (FPGA bitstream)"
     fi
-    # same for the Hynitron touch firmware: the hyn_chips/*_fw.h headers are generated, not kept in the repo
     hynko=$(find "$VWORK/stock/" -name hynitron_touch.ko 2>/dev/null | head -1)
     if [ -z "$hynko" ]; then
       echo "warning: no stock hynitron_touch.ko under $VWORK/stock, building it with zero touch firmware" >&2
       zero_fw="${zero_fw:+$zero_fw, }hynitron_touch.ko (touch firmware)"
     fi
     [ -z "$zero_fw" ] || echo "$zero_fw" > "$VWORK/fiio-modules/COMPARISON_ONLY"
-    python3 "$HERE/scripts/extract-hynitron-firmware.py" "${hynko:--}" "$VWORK/fiio-modules/input/touchscreen/hynitron_cst/hyn_chips"
+    python3 "$HERE/scripts/module-firmware.py" extract gw-fpga "${gwko:--}" "$VWORK/fiio-modules/fpga/gowin/gw_fpga_firmware.h"
+    python3 "$HERE/scripts/module-firmware.py" extract hynitron "${hynko:--}" "$VWORK/fiio-modules/input/touchscreen/hynitron_cst/hyn_chips"
     tp fiio "$VWORK/fiio-modules"
   fi
 }
