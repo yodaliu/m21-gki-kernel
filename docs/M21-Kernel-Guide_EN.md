@@ -24,9 +24,12 @@ This document accompanies the **`m21-gki-kernel`** repository: <https://github.c
 | `UPSTREAM` | The upstream ACK branch and commit, and the built-in KernelSU version |
 | `patches/` | The source patches in Section 5 (0004 is an optional hook for built-in KernelSU; 0005 onwards restore FiiO's other changes) |
 | `config/m21.config` | The final config produced in Section 5 |
-| `kmi/vmlinux.symvers` | KMI reference file for checking whether CRCs have changed |
+| `kmi/vmlinux.symvers` | KMI reference file |
+| `scripts/check-kmi.py` | Compares CRCs, namespaces and exports with the reference file (Section 6) |
 | `scripts/build.sh`, `scripts/pack.sh` | Automate the building and packaging in Sections 5–7 |
 | `scripts/prepare-stock-modules.sh`, `scripts/verify-all-modules.py` | Offline verification of stock modules in Section 6 |
+
+The slim variant, built-in KernelSU, the KernelSU modules and the tools for tracking upstream are outside the scope of this document; see the README.
 
 Commands in this document run in two environments:
 
@@ -37,7 +40,7 @@ Commands in this document run in two environments:
 
 WSL2 cannot see USB devices by default, so adb and fastboot are always run on Windows. Files generated in WSL must first be copied to a Windows directory (see Section 7.2). On a native Linux host, adb and fastboot can run on Linux as well; the PowerShell polling script in 7.4 then needs rewriting.
 
-All manual commands for Sections 5–7 are included in full, so you can build, package, and flash without the repository. The repository simply automates these steps and additionally provides the module verification scripts and KMI reference file for Section 6.
+All manual commands for Sections 5–7 are written out, so you can do each step yourself without `build.sh` and `pack.sh`; the source patches, the module verification scripts and the KMI reference file still come from the repository. The commands assume it is in `~/m21-gki-kernel`.
 
 ---
 
@@ -48,7 +51,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 | Kernel source | ACK development branch `android13-5.15`, commit `a46dd4fc014978d9b0555bef8f82137db21bf1e0` (Linux 5.15.227, KMI generation 8), recorded in the repository's `UPSTREAM`. The debugging in Section 8 was done on the earlier `3540cf72` (5.15.220); its conclusions still apply |
 | Compiler | AOSP prebuilt clang r450784e (clang 14.0.7), the same as stock |
 | Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled**; NTFS (read-only) and the Quectel information driver are built in, as in stock |
-| Source patches | ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU ⑤–⑪ FiiO's other changes to the kernel itself (see Section 2.5) |
+| Source patches | Numbered like the files in `patches/`; ① is no longer needed (see Section 5). ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU ⑤–⑪ FiiO's other changes to the kernel itself (see Section 2.5) |
 | Key finding | The stock kernel has the `i2c-gpio` driver built in, but the stock `/proc/config.gz` shows `# CONFIG_I2C_GPIO is not set`. Without this driver, both USB/charging failures and resets during boot occur; see Section 8 |
 | Test results | See Section 1.1 |
 
@@ -56,12 +59,12 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
 
 | Combination | Result |
 |---|---|
-| Regular kernel + stock modules (patches ①–③) | `fastboot boot` completes boot in about 30 seconds; after flashing boot, the home screen appears about 35 seconds after a reboot. All 310 modules load; touch, keys, headphone output, volume, USB adb, charging, Wi‑Fi and Bluetooth work, and FiiO Music plays DSD64/128/256. There are 6 boot-time WARNINGs, all from stock modules (3 in `fiio_underlay_modules`, plus `goodix_gt9xx_ts`, `sched_walt` and `msm_kgsl`); with the fixed rebuilt modules from the `vendor-modules` branch there are none (see `vendor/BUGS_EN.md` on that branch) |
+| Regular kernel + stock modules (patches ② and ③) | `fastboot boot` completes boot in about 30 seconds; after flashing boot, the home screen appears about 35 seconds after a reboot. All 310 modules load; touch, keys, headphone output, volume, USB adb, charging, Wi‑Fi and Bluetooth work, and FiiO Music plays DSD64/128/256. There are 6 boot-time WARNINGs, all from stock modules (3 in `fiio_underlay_modules`, plus `goodix_gt9xx_ts`, `sched_walt` and `msm_kgsl`); with the fixed rebuilt modules from the `vendor-modules` branch there are none (see `vendor/BUGS_EN.md` on that branch) |
 | Regular kernel, patched with APatch and flashed | Boots normally; root works |
-| Slim kernel + built-in KernelSU + rebuilt modules (patches ①–④) | Only boot is flashed (the other partitions already hold the rebuilt modules). 310 modules load, 0 boot WARNINGs; Wi‑Fi, Bluetooth, USB, charging, audio, the keys and touch work; after installing the KernelSU Manager, `su` gives root |
+| Slim kernel + built-in KernelSU + rebuilt modules (patches ②–④) | Only boot is flashed (the other partitions already hold the rebuilt modules). 310 modules load, 0 boot WARNINGs; Wi‑Fi, Bluetooth, USB, charging, audio, the keys and touch work; after installing the KernelSU Manager, `su` gives root |
 | Without patch ③ | Boots normally, but play/pause needs two presses |
 
-**Not yet tested over a long period**: suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off pass. FW 1.1.1 has had the offline verification only (see Section 2.4). For the test results of patches ⑤–⑪ and the USB DAC limitations, see "Verification status" in the README.
+**Not yet tested over a long period**: suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off pass. The stock FW 1.1.1 modules have had the offline verification only (see Section 2.4), and 5.15.227 has not been booted yet. For the test results of patches ⑤–⑪ and the USB DAC limitations, see "Verification status" in the README.
 
 ---
 
@@ -103,7 +106,7 @@ All manual commands for Sections 5–7 are included in full, so you can build, p
    - The remaining modules are **loaded in parallel** in the background; individual failures are simply skipped.
    - Once all attempts finish, it sets `vendor.all.modules.ready=1`. During post-fs, `init.qti.kernel.rc` uses `wait_for_prop` to wait for this property.
 3. **system_dlkm**: `/vendor/bin/system_dlkm_modprobe.sh` uses the wildcard `/system_dlkm/lib/modules/*/` to find the directory and load zram and zsmalloc, so changes to `uname -r` do not affect it.
-4. **vermagic**: When modules carry CRCs (modversions), `same_magic()` skips the version string and compares only the flags `SMP preempt mod_unload modversions aarch64`. This allows modules for 5.15.41 to load directly into a 5.15.220 or 5.15.223 kernel.
+4. **vermagic**: When modules carry CRCs (modversions), `same_magic()` skips the version string and compares only the flags `SMP preempt mod_unload modversions aarch64`. This allows modules for 5.15.41 to load directly into a kernel with a different version string (such as 5.15.223).
 
 ### 2.3 The Scope of “Compatible”: What the Numbers Mean
 
@@ -130,7 +133,7 @@ The FW 1.1.1 OTA (`M21-update-1.1.1.zip`, build `eng.fiio.20261208`, SHA-256 `6b
 - **Kernel**: the version string is now `5.15.41-android13-8-g41a5566ef7b6-dirty`; the config is the same. Comparing function sizes from the kallsyms of both Images (about 152,000 symbols) shows only one change: `u_audio_iso_complete` (the USB audio gadget, used when the M21 is a USB DAC for a computer) grew by 28 bytes, so that the sample-rate change is handled only on the first request, and only when the transfer succeeded and carried data. That code is FiiO's own addition to `u_audio.c` (for example `get_freq_from_index`) and is not in ACK; patch 0005 restores the whole USB DAC function as of 1.1.1 (see Section 2.5).
 - **boot.img**: the header arguments are the same; only the salt and the fingerprint (`fiio12080541`) in the AVB footer changed, and `scripts/pack.sh` uses the 1.1.1 values.
 - **Modules**: the 311 module names, the vendor_boot and vendor_dlkm load lists and blocklists, `modules.dep`, and the vendor_boot dtb and bootconfig are all the same. `compare-vendor-modules.py` (on the `vendor-modules` branch) finds 305 identical modules and 6 changed ones: `dwc3_msm` (`dwc3_gadget_run_stop` grew and it also imports `sched_set_fifo`), `snd_usb_audio_qmi`, `fiio_charger_manager`, `fiio_gpio_key`, `goodix_gt9xx_ts` and `hynitron_touch`.
-- **Compatibility**: `verify-all-modules.py` checks all 488 module files of 1.1.1 against the `vmlinux.symvers` of this kernel (regular 5.15.223): 0 errors, PASS. The only warning is the same as on 1.1.0 (`btpower` imports `cnss_utils_update_device_type` without a version record). This is a static check; it has not been tested on a device running 1.1.1 yet.
+- **Compatibility**: `verify-all-modules.py` checks all 488 module files of 1.1.1 against the `vmlinux.symvers` of this kernel (regular, 5.15.223 and 5.15.227): 0 errors, PASS. The only warning is the same as on 1.1.0 (`btpower` imports `cnss_utils_update_device_type` without a version record). This is a static check; the stock 1.1.1 modules have not been run with this kernel on a device yet. What has been tested on a 1.1.1 device is the slim kernel with the rebuilt modules (see "Verification status" in the README).
 
 ### 2.5 Changes to the stock kernel itself
 
@@ -148,7 +151,7 @@ Results (for 1.1.1):
 | ALSA PCM rates | Adds the 705.6 kHz and 768 kHz rate bits (bits 15 and 16) | Patch 0006 |
 | `hcd.c` | Sends a `USBHOST=OnLine/OffLine` uevent when a USB host controller comes up or goes away | Patch 0007 |
 | `xhci.c` | Stops polling once the controller is being removed (upstream fix from v6.4) | Patch 0008 |
-| `mmc/core` | Waits and retries when CMD6 fails, waits 100 ms more after switching to HS400, delays the microSD detection at boot by 2 s | Patch 0009 |
+| `mmc/core` | Waits and retries when CMD6 fails, waits 100 ms more while switching to HS400, delays the microSD detection at boot by 8 s | Patch 0009 |
 | `devio.c` (usbfs) | When an app took an external USB DAC through usbfs, gives the interface back to `snd-usb-audio` when it closes the device | Patch 0010 |
 | Quectel `quectel_devinfo` | `/proc/quec_*`: eMMC size, life time, health and PMIC names | Patch 0011 |
 | Drivers the config does not show | `i2c-gpio`, NTFS (read-only) | Enabled in the config |
@@ -234,7 +237,10 @@ Two other ways to obtain it produce exactly the same result:
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
 git fetch --depth 1 https://android.googlesource.com/kernel/common a46dd4fc014978d9b0555bef8f82137db21bf1e0
 git checkout -q --detach FETCH_HEAD
+git am ~/m21-gki-kernel/patches/*.patch
 ```
+
+`git am` applies all patches of the repository in order. This is what each one does.
 
 **Patch 1 (dropped)** let `scripts/extract-cert.c` build with OpenSSL 3. Upstream supports OpenSSL 3 itself since 5.15.227, so it is no longer needed; the other patches keep their numbers.
 
@@ -252,13 +258,7 @@ git checkout -q --detach FETCH_HEAD
 ```
 
 **Patch 3: `drivers/input/keyboard/gpio_keys.c` (FiiO key handling)**
-Rebuilt from the stock kernel's disassembly, about 140 lines; what it does is described in item 4 of Section 2.3. The code is too long to list here, so apply the repo's patch file:
-
-```bash
-git -C ~/kernel-common am /path/to/m21-gki-kernel/patches/0003-Input-gpio-keys-restore-FiiO-M21-key-handling.patch
-```
-
-Without it, the play/pause, previous and next keys report inverted state, and play/pause needs two presses.
+Rebuilt from the stock kernel's disassembly; what it does is described in item 4 of Section 2.3. Without it, the play/pause, previous and next keys report inverted state, and play/pause needs two presses.
 
 **Patch 4 (optional): `drivers/Kconfig`, `drivers/Makefile`**
 Reads KernelSU's Kconfig only when `drivers/kernelsu` exists, so KernelSU can be built into the kernel; without that link the build is unchanged. See "Built-in KernelSU" in the README.
@@ -270,7 +270,7 @@ Reads KernelSU's Kconfig only when `drivers/kernelsu` exists, so KernelSU can be
 | 0005 | `drivers/usb/gadget/function/f_uac2.c`, `u_audio.c`, `u_uac2.h` | USB DAC mode |
 | 0006 | `include/sound/pcm.h`, `sound/core/pcm_native.c` | 705.6 kHz and 768 kHz rates |
 | 0007 | `drivers/usb/core/hcd.c` | `USBHOST=OnLine/OffLine` uevent |
-| 0008 | `drivers/usb/host/xhci.c`, `xhci.h` | Stop polling a controller that is being removed (upstream v6.4) |
+| 0008 | `drivers/usb/host/xhci.c`, `xhci-ring.c`, `xhci.h` | Stop polling a controller that is being removed (upstream v6.4) |
 | 0009 | `drivers/mmc/core/` | eMMC and microSD timing changes |
 | 0010 | `drivers/usb/core/devio.c` | Give external USB DACs back to `snd-usb-audio` when usbfs closes them; `usbcore.usbfs_audio_rebind=0` turns it off |
 | 0011 | `drivers/misc/quectel_devinfo.c` | `/proc/quec_*`, needs `CONFIG_QUECTEL_DEVINFO=y` |
@@ -285,14 +285,15 @@ m() { make -C ~/kernel-common O=$HOME/out-m21 ARCH=arm64 LLVM=1 BRANCH=android13
 mkdir -p ~/out-m21 && cp ~/m21-fw/m21-kernel-config.txt ~/out-m21/.config
 ~/kernel-common/scripts/config --file ~/out-m21/.config \
   -d MODULE_SIG -d MODULE_SIG_ALL -d MODULE_SIG_SHA1 -d MODULE_SIG_FORCE -d MODULE_SIG_PROTECT \
-  -d TRIM_UNUSED_KSYMS -e I2C_GPIO --set-str LOCALVERSION "-m21"
+  -d TRIM_UNUSED_KSYMS -e I2C_GPIO -e NTFS_FS -e QUECTEL_DEVINFO --set-str LOCALVERSION "-m21"
 m olddefconfig
-grep -E '^CONFIG_(I2C_GPIO|MODVERSIONS|KASAN|LTO_CLANG_FULL)=' ~/out-m21/.config
+grep -E '^CONFIG_(I2C_GPIO|NTFS_FS|QUECTEL_DEVINFO|MODVERSIONS|KASAN|LTO_CLANG_FULL)=' ~/out-m21/.config
 ```
 
 | Setting | Reason |
 |---|---|
 | `I2C_GPIO=y` | **Required**. Without it, the `fusb30x@22` extcon device never appears, and fw_devlink keeps blocking the USB controller and FiiO power board (see Section 8) |
+| `NTFS_FS=y`, `QUECTEL_DEVINFO=y` | Drivers built into the stock kernel that its config does not show (see Section 2.5); the latter needs patch 0011 |
 | Disable `MODULE_SIG*` | OpenSSL 3 on CentOS 10 refuses to generate SHA1 signing keys; the stock modules are unsigned anyway |
 | Disable `TRIM_UNUSED_KSYMS` | The stock whitelist points to an absolute path on FiiO's build machine; disabling it exports all symbols |
 | Preserve stock settings such as KASAN | `CONFIG_KASAN` changes the layout of `struct kmem_cache`; disabling it affects CRCs |
@@ -321,19 +322,11 @@ These two scripts are in the repository's `scripts/` directory (Section 0); run 
 **Also confirm that the KMI has not changed**: Compare this build's `vmlinux.symvers` against a reference file. Use the repository's `kmi/vmlinux.symvers` or a previously verified build as the reference. CRC differences, namespace differences, and removed exports must all be 0, and `kernel_read`, `kernel_write`, and `filp_open` must have no namespace. `scripts/build.sh` performs this comparison automatically; for a manual build, run:
 
 ```bash
-python3 - ~/out-m21/vmlinux.symvers ~/m21-gki-kernel/kmi/vmlinux.symvers <<'EOF'
-import sys
-def r(p): return {f[1]: (f[0], f[4] if len(f) > 4 else '') for f in (l.rstrip('\n').split('\t') for l in open(p)) if f[0].startswith('0x')}
-a, b = r(sys.argv[1]), r(sys.argv[2]); com = set(a) & set(b)
-crc = [s for s in com if a[s][0] != b[s][0]]; ns = [s for s in com if a[s][1] != b[s][1]]; rm = set(b) - set(a)
-vfs = [s for s in ('kernel_read', 'kernel_write', 'filp_open') if a.get(s, ('', 'missing'))[1]]
-print(f'exports={len(a)} crc_diff={len(crc)} ns_diff={len(ns)} removed={len(rm)} vfs_ns={vfs or "none"}')
-sys.exit(1 if crc or ns or rm or vfs else 0)
-EOF
-# Expected: exports=15480 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
+scripts/check-kmi.py ~/out-m21/vmlinux.symvers kmi/vmlinux.symvers
+# Expected: KMI vs reference: exports=15490 ref=15490 added=0 removed=0 crc_diff=0 ns_diff=0 vfs_ns=none
 ```
 
-Actual testing found 15,477 exports both before and after enabling `I2C_GPIO`, with 0 CRC differences.
+Enabling `I2C_GPIO` does not affect the KMI: on 5.15.220 there were 15,477 exports both before and after, with 0 CRC differences.
 
 ---
 
@@ -408,7 +401,7 @@ fastboot boot m21-boot.img               # Loads into RAM only; rebooting return
 First set `$expect` to this build's full version string: the output of `make -s kernelrelease` in WSL, or the `release:` printed by `scripts/pack.sh`.
 
 ```powershell
-$expect = '5.15.223-m21-android13-8-g59414d894462'   # Replace with this build's version string
+$expect = '5.15.227-m21-android13-8-g8aa9e1283801'   # Replace with this build's version string
 $deadline = (Get-Date).AddSeconds(180); $result = 'TIMEOUT'
 while ((Get-Date) -lt $deadline) {
   if ((fastboot devices) -match 'fastboot') { $result = 'BACK_IN_FASTBOOT'; break }

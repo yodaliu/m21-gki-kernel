@@ -32,6 +32,7 @@ The M21 is FiiO's Android portable music player (Snapdragon 680 / SM6225, Androi
 | `kmi/vmlinux.symvers` | KMI reference: every build is compared against it; neither CRCs nor namespaces may change |
 | `kmi/vmlinux-slim.symvers` | KMI reference for the slim variant |
 | `scripts/build.sh` | Checks the environment, applies patches, builds `Image`, and runs the KMI comparison |
+| `scripts/check-kmi.py` | Compares the CRCs, namespaces and exports of a `vmlinux.symvers` with a reference (`build.sh` runs it) |
 | `scripts/pack.sh` | Packages boot.img using the stock parameters (header v4 with an AVB footer) |
 | `scripts/prepare-stock-modules.sh` | Extracts modules from vendor_boot, vendor_dlkm, and system_dlkm in the stock firmware |
 | `scripts/verify-all-modules.py` | Verifies compatibility of all stock modules offline (CRCs, unresolved symbols, duplicate exports, namespaces, and load order) |
@@ -84,7 +85,8 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 
 - **Regular kernel with the stock modules**: boots both when booted temporarily and after flashing, and loads as many modules as stock (310). Touch, keys, headphone output, volume, USB adb, charging, Wi-Fi, Bluetooth and DSD playback work. There are 6 boot WARNINGs, all from stock modules; with the fixed rebuilt modules of the `vendor-modules` branch there are none.
 - **Slim kernel (with built-in KernelSU) with the rebuilt modules**: 310 modules load, 0 boot WARNINGs, the functions above work, and KernelSU gives root.
-- **FW 1.1.1**: the offline verification of its stock modules against this kernel passes; not yet tested on a device.
+- **FW 1.1.1 stock modules**: the offline verification against the regular kernel passes; not yet tested on a device.
+- **5.15.227 (the current upstream version)**: all four combinations build and pass the KMI check, and so does the offline verification of the 1.1.0 and 1.1.1 stock modules against the regular kernel, but it has not been booted yet. The device results in this section come from 5.15.223 or earlier.
 - **Patches 0005–0011, slim kernel + built-in KernelSU + FW 1.1.1 rebuilt modules**: 310 modules load, 0 boot WARNINGs. In USB DAC mode (with `m21-uac-fix`) Windows plays sound, PCM rate changes from 44.1k to 384k work, and DoP DSD64 switches the output to DSD; `/proc/quec_*`, NTFS and microSD (detected about 10 s into boot) work.
 - **USB DAC limitations**: like stock, the M21 offers the computer rates up to 384 kHz only and takes the rate from the size of the first packet. If the computer resamples the audio (for example Windows shared mode fixed at 384 kHz), DoP DSD128 turns into noise; play it through ASIO or WASAPI exclusive mode. The 705.6/768 kHz rates of patch 0006 are converted to 192 kHz before the DAC in local playback, and in USB DAC mode the computer does not send them, so they are not used yet.
 - **Patch 0010, FW 1.1.1 + the 5.15.223 kernel**: tested with a FiiO KA15. When FiiO Music takes the DAC in its exclusive mode (usbfs), the sound card disappears from the system. After a force-stop of FiiO Music the interface goes straight back to `snd-usb-audio` without replugging, and other programs can then play 44.1k to 768k sources (the system sends 384k at most). Only this DAC, and only release by ending the app, were tested.
