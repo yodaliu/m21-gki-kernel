@@ -88,15 +88,4 @@ m -s kernelrelease | tee "$DIST/kernelrelease.txt"
 sha256sum "$DIST/Image"
 
 # KMI check against the reference: no CRC or namespace change, nothing removed; VFS exports must have no namespace.
-python3 - "$OUT/vmlinux.symvers" "$SYMVERS_REF" <<'EOF'
-import sys
-def r(p): return {f[1]: (f[0], f[4] if len(f) > 4 else '') for f in (l.rstrip('\n').split('\t') for l in open(p)) if f[0].startswith('0x')}
-a, b = r(sys.argv[1]), r(sys.argv[2]); com = set(a) & set(b)
-crc = sorted(s for s in com if a[s][0] != b[s][0]); ns = sorted(s for s in com if a[s][1] != b[s][1])
-removed = sorted(set(b) - set(a)); added = sorted(set(a) - set(b))
-vfs = [s for s in ('kernel_read', 'kernel_write', 'filp_open') if a.get(s, ('', 'missing'))[1]]
-print(f'KMI vs reference: exports={len(a)} ref={len(b)} added={len(added)} removed={len(removed)} crc_diff={len(crc)} ns_diff={len(ns)} vfs_ns={vfs or "none"}')
-for title, lst in (('removed', removed), ('crc_diff', crc), ('ns_diff', ns)):
-    if lst: print(f'  {title}: {", ".join(lst[:10])}{" ..." if len(lst) > 10 else ""}')
-sys.exit(1 if crc or ns or removed or vfs else 0)
-EOF
+python3 "$ROOT/scripts/check-kmi.py" "$OUT/vmlinux.symvers" "$SYMVERS_REF"

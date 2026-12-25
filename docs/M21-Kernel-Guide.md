@@ -24,9 +24,12 @@
 | `UPSTREAM` | 上游 ACK 的分支與 commit，以及內建 KernelSU 的版本 |
 | `patches/` | 第 5 節的源碼補丁（0004 是選用的 KernelSU 掛勾，0005 起補回 FiiO 的其他修改） |
 | `config/m21.config` | 第 5 節產生的最終 config |
-| `kmi/vmlinux.symvers` | KMI 參考檔，比對 CRC 是否改變 |
+| `kmi/vmlinux.symvers` | KMI 參考檔 |
+| `scripts/check-kmi.py` | 和參考檔比對 CRC、命名空間與導出（第 6 節） |
 | `scripts/build.sh`、`scripts/pack.sh` | 自動完成第 5–7 節的建置與打包 |
 | `scripts/prepare-stock-modules.sh`、`scripts/verify-all-modules.py` | 第 6 節的原廠模組離線驗證 |
+
+精簡版、內建 KernelSU、KernelSU 模組和跟進上游的工具不在本文範圍，見 README。
 
 本文的指令分兩個環境執行：
 
@@ -37,7 +40,7 @@
 
 WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執行。WSL 產生的檔案要先複製到 Windows 目錄（見 7.2 節）。直接用 Linux 主機時，adb 和 fastboot 也可以在 Linux 執行，PowerShell 的輪詢腳本（7.4 節）要自行改寫。
 
-第 5–7 節的手動指令都完整寫在文中，就算沒有 repo 也能建置、打包和寫入。repo 只是把這些步驟自動化，另外提供第 6 節的模組驗證腳本和 KMI 參考檔。
+第 5–7 節的手動指令都寫在文中，可以不用 `build.sh` 和 `pack.sh`，自己做每一步；源碼補丁、模組驗證腳本和 KMI 參考檔仍要從 repo 取得。以下假設 repo 放在 `~/m21-gki-kernel`。
 
 ---
 
@@ -48,7 +51,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 | kernel 源碼 | ACK 開發分支 `android13-5.15`，commit `a46dd4fc014978d9b0555bef8f82137db21bf1e0`（Linux 5.15.227，KMI generation 8），記錄在 repo 的 `UPSTREAM`。第 8 節的除錯是在較早的 `3540cf72`（5.15.220）上做的，結論同樣適用 |
 | 編譯器 | AOSP prebuilt clang r450784e（clang 14.0.7），與原廠相同 |
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`**，並比照原廠內建 NTFS（唯讀）與 Quectel 資訊驅動 |
-| 源碼補丁 | ② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 ⑤–⑪ FiiO 在 kernel 本體的其他修改（見 2.5 節） |
+| 源碼補丁 | 編號與 `patches/` 的檔名相同，① 已不需要（見第 5 節）。② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 ⑤–⑪ FiiO 在 kernel 本體的其他修改（見 2.5 節） |
 | 關鍵發現 | 原廠 kernel 內建 `i2c-gpio` 驅動，但原廠 `/proc/config.gz` 卻顯示 `# CONFIG_I2C_GPIO is not set`。少了這個驅動，就會同時造成 USB／充電失效和開機重設，詳見第 8 節 |
 | 實測結果 | 見 1.1 節 |
 
@@ -56,12 +59,12 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 組合 | 結果 |
 |---|---|
-| 一般版＋原廠模組（補丁 ①–③） | `fastboot boot` 約 30 秒開機完成；寫入 boot 後重開機約 35 秒進入桌面。310 個模組全部載入；觸控、按鍵、耳機輸出、音量、USB adb、充電、Wi‑Fi、藍牙正常，FiiO Music 播放 DSD64/128/256 正常。開機時有 6 個 WARNING，都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`） |
+| 一般版＋原廠模組（補丁 ②、③） | `fastboot boot` 約 30 秒開機完成；寫入 boot 後重開機約 35 秒進入桌面。310 個模組全部載入；觸控、按鍵、耳機輸出、音量、USB adb、充電、Wi‑Fi、藍牙正常，FiiO Music 播放 DSD64/128/256 正常。開機時有 6 個 WARNING，都來自原廠模組（`fiio_underlay_modules` 3 個、`goodix_gt9xx_ts`、`sched_walt`、`msm_kgsl`）；換上 `vendor-modules` 分支修正過的重建模組後為 0 個（見該分支的 `vendor/BUGS.md`） |
 | 一般版，用 APatch 修補後寫入 | 正常開機，root 正常 |
-| 精簡版＋內建 KernelSU＋重建模組（補丁 ①–④） | 只寫入 boot（其他分區已換成重建模組）。310 個模組載入，開機 WARNING 0 個；Wi‑Fi、藍牙、USB、充電、音訊、按鍵與觸控正常；安裝 KernelSU Manager 後 `su` 取得 root |
+| 精簡版＋內建 KernelSU＋重建模組（補丁 ②–④） | 只寫入 boot（其他分區已換成重建模組）。310 個模組載入，開機 WARNING 0 個；Wi‑Fi、藍牙、USB、充電、音訊、按鍵與觸控正常；安裝 KernelSU Manager 後 `su` 取得 root |
 | 少了補丁 ③ | 能正常開機，但播放/暫停要按兩次才會動作 |
 
-**還沒長時間測試**：休眠喚醒、長時間播放。短時間的 DSD 播放與關螢幕後喚醒正常。FW 1.1.1 只做了離線驗證（見 2.4 節）。補丁 ⑤–⑪ 的實測結果與 USB DAC 的已知限制見 README 的「驗證狀態」。
+**還沒長時間測試**：休眠喚醒、長時間播放。短時間的 DSD 播放與關螢幕後喚醒正常。原廠 FW 1.1.1 模組只做了離線驗證（見 2.4 節），5.15.227 還沒有開機測試。補丁 ⑤–⑪ 的實測結果與 USB DAC 的已知限制見 README 的「驗證狀態」。
 
 ---
 
@@ -103,7 +106,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
    - 其餘模組在背景**平行載入**，個別失敗只會略過。
    - 全部跑完後設定 `vendor.all.modules.ready=1`。`init.qti.kernel.rc` 在 post-fs 階段會 `wait_for_prop` 等這個屬性。
 3. **system_dlkm**：`/vendor/bin/system_dlkm_modprobe.sh` 用 `/system_dlkm/lib/modules/*/` 萬用字元找目錄，載入 zram 和 zsmalloc，所以不受 `uname -r` 改變影響。
-4. **vermagic**：模組帶有 CRC（modversions）時，`same_magic()` 會略過版本字串，只比對 `SMP preempt mod_unload modversions aarch64` 這些旗標。因此 5.15.41 的模組可以直接載入 5.15.220、5.15.223 的 kernel。
+4. **vermagic**：模組帶有 CRC（modversions）時，`same_magic()` 會略過版本字串，只比對 `SMP preempt mod_unload modversions aarch64` 這些旗標。因此 5.15.41 的模組可以直接載入版本字串不同的 kernel（例如 5.15.223）。
 
 ### 2.3 「相容」的範圍：數字怎麼對應
 
@@ -130,7 +133,7 @@ FW 1.1.1 的 OTA（`M21-update-1.1.1.zip`，build `eng.fiio.20261208`，SHA-256 
 - **kernel**：版本字串變成 `5.15.41-android13-8-g41a5566ef7b6-dirty`，config 相同。從兩版 Image 解出 kallsyms（約 152,000 個符號）比對函式大小，只有 `u_audio_iso_complete`（USB 音訊 gadget，M21 當 USB DAC 接電腦時使用）多了 28 bytes：取樣率變更的處理改成只在第一個請求、而且傳輸成功又有資料時才執行。這段是 FiiO 自己加進 `u_audio.c` 的程式碼（例如 `get_freq_from_index`），ACK 沒有；補丁 0005 依 1.1.1 還原了整個 USB DAC 功能（見 2.5 節）。
 - **boot.img**：header 參數相同；AVB footer 只換了 salt 和 fingerprint（`fiio12080541`），`scripts/pack.sh` 用的是 1.1.1 的值。
 - **模組**：311 個模組名稱、vendor_boot 與 vendor_dlkm 的載入清單和封鎖清單、`modules.dep`、vendor_boot 的 dtb 與 bootconfig 都相同。`compare-vendor-modules.py`（`vendor-modules` 分支）比對結果：305 個相同，6 個有修改：`dwc3_msm`（`dwc3_gadget_run_stop` 變大，多導入 `sched_set_fifo`）、`snd_usb_audio_qmi`、`fiio_charger_manager`、`fiio_gpio_key`、`goodix_gt9xx_ts`、`hynitron_touch`。
-- **相容性**：用 `verify-all-modules.py` 對本 kernel（5.15.223 一般版）的 `vmlinux.symvers` 驗證 1.1.1 的全部 488 個模組檔：0 個錯誤，PASS。唯一的警告和 1.1.0 相同（`btpower` 導入的 `cnss_utils_update_device_type` 沒有版本記錄）。這是靜態檢查，還沒有在跑 1.1.1 的裝置上實測。
+- **相容性**：用 `verify-all-modules.py` 對本 kernel（一般版，5.15.223 與 5.15.227）的 `vmlinux.symvers` 驗證 1.1.1 的全部 488 個模組檔：0 個錯誤，PASS。唯一的警告和 1.1.0 相同（`btpower` 導入的 `cnss_utils_update_device_type` 沒有版本記錄）。這是靜態檢查；原廠 1.1.1 模組搭配本 kernel 還沒有實機測試。1.1.1 裝置上實測過的是精簡版搭配重建模組（見 README 的「驗證狀態」）。
 
 ### 2.5 原廠 kernel 本體的修改
 
@@ -148,7 +151,7 @@ FiiO 沒有公開 kernel 原始碼，所以用下面的方法找出 kernel 本�
 | ALSA PCM 取樣率 | 新增 705.6 kHz、768 kHz 兩個取樣率位元（bit 15、16） | 補丁 0006 |
 | `hcd.c` | USB host 上線、離線時送出 `USBHOST=OnLine/OffLine` uevent | 補丁 0007 |
 | `xhci.c` | 控制器移除中就停止輪詢（上游 v6.4 的修正） | 補丁 0008 |
-| `mmc/core` | CMD6 失敗時等待並重試、HS400 切換後多等 100 ms、開機時 microSD 偵測延後 2 秒 | 補丁 0009 |
+| `mmc/core` | CMD6 失敗時等待並重試、切換到 HS400 的過程中多等 100 ms、開機時 microSD 偵測延後 8 秒 | 補丁 0009 |
 | `devio.c`（usbfs） | App 透過 usbfs 拿走外接 USB DAC 後，關閉時把介面還給 `snd-usb-audio` | 補丁 0010 |
 | Quectel `quectel_devinfo` | `/proc/quec_*`：eMMC 容量、壽命、健康度與 PMIC 名稱 | 補丁 0011 |
 | config 沒顯示的驅動 | `i2c-gpio`、NTFS（唯讀） | config 已開啟 |
@@ -234,7 +237,10 @@ head -3 m21-kernel-config.txt     # 應出現 "Linux/arm64 5.15.41 Kernel Config
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
 git fetch --depth 1 https://android.googlesource.com/kernel/common a46dd4fc014978d9b0555bef8f82137db21bf1e0
 git checkout -q --detach FETCH_HEAD
+git am ~/m21-gki-kernel/patches/*.patch
 ```
+
+`git am` 會依序套用 repo 的全部補丁，各補丁的內容如下。
 
 **補丁 1（已移除）**：讓 `scripts/extract-cert.c` 能用 OpenSSL 3 編譯。上游從 5.15.227 起自己支援 OpenSSL 3，不再需要；其他補丁的編號不變。
 
@@ -252,13 +258,7 @@ git checkout -q --detach FETCH_HEAD
 ```
 
 **補丁 3：`drivers/input/keyboard/gpio_keys.c`（FiiO 的按鍵修改）**
-依原廠 kernel 反組譯還原，約 140 行，內容見第 2.3 節第 4 點。程式碼太長不在此列出，請直接套用 repo 的補丁檔：
-
-```bash
-git -C ~/kernel-common am /path/to/m21-gki-kernel/patches/0003-Input-gpio-keys-restore-FiiO-M21-key-handling.patch
-```
-
-少了這個補丁，播放/暫停、上一首、下一首的狀態會反轉，播放/暫停要按兩次才會動作。
+依原廠 kernel 反組譯還原，內容見第 2.3 節第 4 點。少了這個補丁，播放/暫停、上一首、下一首的狀態會反轉，播放/暫停要按兩次才會動作。
 
 **補丁 4（選用）：`drivers/Kconfig`、`drivers/Makefile`**
 只在 `drivers/kernelsu` 存在時才讀取 KernelSU 的 Kconfig，讓 KernelSU 可以編進 kernel；沒有這個連結時建置結果不變。用法見 README 的「內建 KernelSU」。
@@ -270,7 +270,7 @@ git -C ~/kernel-common am /path/to/m21-gki-kernel/patches/0003-Input-gpio-keys-r
 | 0005 | `drivers/usb/gadget/function/f_uac2.c`、`u_audio.c`、`u_uac2.h` | USB DAC 模式 |
 | 0006 | `include/sound/pcm.h`、`sound/core/pcm_native.c` | 705.6 kHz、768 kHz 取樣率 |
 | 0007 | `drivers/usb/core/hcd.c` | `USBHOST=OnLine/OffLine` uevent |
-| 0008 | `drivers/usb/host/xhci.c`、`xhci.h` | 控制器移除中停止輪詢（上游 v6.4） |
+| 0008 | `drivers/usb/host/xhci.c`、`xhci-ring.c`、`xhci.h` | 控制器移除中停止輪詢（上游 v6.4） |
 | 0009 | `drivers/mmc/core/` | eMMC 與 microSD 的時序調整 |
 | 0010 | `drivers/usb/core/devio.c` | usbfs 關閉時把外接 USB DAC 還給 `snd-usb-audio`；`usbcore.usbfs_audio_rebind=0` 可以關掉 |
 | 0011 | `drivers/misc/quectel_devinfo.c` | `/proc/quec_*`，需要 `CONFIG_QUECTEL_DEVINFO=y` |
@@ -285,14 +285,15 @@ m() { make -C ~/kernel-common O=$HOME/out-m21 ARCH=arm64 LLVM=1 BRANCH=android13
 mkdir -p ~/out-m21 && cp ~/m21-fw/m21-kernel-config.txt ~/out-m21/.config
 ~/kernel-common/scripts/config --file ~/out-m21/.config \
   -d MODULE_SIG -d MODULE_SIG_ALL -d MODULE_SIG_SHA1 -d MODULE_SIG_FORCE -d MODULE_SIG_PROTECT \
-  -d TRIM_UNUSED_KSYMS -e I2C_GPIO --set-str LOCALVERSION "-m21"
+  -d TRIM_UNUSED_KSYMS -e I2C_GPIO -e NTFS_FS -e QUECTEL_DEVINFO --set-str LOCALVERSION "-m21"
 m olddefconfig
-grep -E '^CONFIG_(I2C_GPIO|MODVERSIONS|KASAN|LTO_CLANG_FULL)=' ~/out-m21/.config
+grep -E '^CONFIG_(I2C_GPIO|NTFS_FS|QUECTEL_DEVINFO|MODVERSIONS|KASAN|LTO_CLANG_FULL)=' ~/out-m21/.config
 ```
 
 | 設定 | 理由 |
 |---|---|
 | `I2C_GPIO=y` | **必要**。少了它，`fusb30x@22` 這個 extcon 裝置不會出現，fw_devlink 會一直擋住 USB 控制器和 FiiO 電源板（詳見第 8 節） |
+| `NTFS_FS=y`、`QUECTEL_DEVINFO=y` | 比照原廠 kernel 內建、但原廠 config 沒有顯示的驅動（見 2.5 節）；後者需要補丁 0011 |
 | 關閉 `MODULE_SIG*` | CentOS 10 的 OpenSSL 3 拒絕產生 SHA1 簽章金鑰；而且原廠模組本來就沒有簽章 |
 | 關閉 `TRIM_UNUSED_KSYMS` | 原廠白名單指向 FiiO 建置機上的絕對路徑；關閉後會導出全部符號 |
 | 保留 KASAN 等原廠設定 | `CONFIG_KASAN` 會改變 `struct kmem_cache` 的結構，關掉會影響 CRC |
@@ -321,19 +322,11 @@ sudo python3 scripts/verify-all-modules.py --kernel-config ~/out-m21/.config ~/o
 **另外要確認 KMI 沒有改變**：拿這次建置的 `vmlinux.symvers` 和參考檔比對。參考檔可以用 repo 裡的 `kmi/vmlinux.symvers`，或你上一次驗證過的建置。CRC 差異、命名空間差異、被移除的導出都必須是 0，而且 `kernel_read`、`kernel_write`、`filp_open` 不能帶命名空間。`scripts/build.sh` 會自動做這項比對；手動建置的話，執行：
 
 ```bash
-python3 - ~/out-m21/vmlinux.symvers ~/m21-gki-kernel/kmi/vmlinux.symvers <<'EOF'
-import sys
-def r(p): return {f[1]: (f[0], f[4] if len(f) > 4 else '') for f in (l.rstrip('\n').split('\t') for l in open(p)) if f[0].startswith('0x')}
-a, b = r(sys.argv[1]), r(sys.argv[2]); com = set(a) & set(b)
-crc = [s for s in com if a[s][0] != b[s][0]]; ns = [s for s in com if a[s][1] != b[s][1]]; rm = set(b) - set(a)
-vfs = [s for s in ('kernel_read', 'kernel_write', 'filp_open') if a.get(s, ('', 'missing'))[1]]
-print(f'exports={len(a)} crc_diff={len(crc)} ns_diff={len(ns)} removed={len(rm)} vfs_ns={vfs or "none"}')
-sys.exit(1 if crc or ns or rm or vfs else 0)
-EOF
-# 預期：exports=15480 crc_diff=0 ns_diff=0 removed=0 vfs_ns=none
+scripts/check-kmi.py ~/out-m21/vmlinux.symvers kmi/vmlinux.symvers
+# 預期：KMI vs reference: exports=15490 ref=15490 added=0 removed=0 crc_diff=0 ns_diff=0 vfs_ns=none
 ```
 
-開啟 `I2C_GPIO` 前後實測都是 15,477 個導出，CRC 差異為 0。
+開啟 `I2C_GPIO` 不影響 KMI：在 5.15.220 上，開啟前後都是 15,477 個導出，CRC 差異為 0。
 
 ---
 
@@ -408,7 +401,7 @@ fastboot boot m21-boot.img               # 只載入 RAM，重開機就回到原
 先把 `$expect` 設成這次建置的完整版本字串：也就是 WSL 執行 `make -s kernelrelease` 的輸出，或 `scripts/pack.sh` 印出的 `release:`。
 
 ```powershell
-$expect = '5.15.223-m21-android13-8-g59414d894462'   # 換成你這次建置的版本字串
+$expect = '5.15.227-m21-android13-8-g8aa9e1283801'   # 換成你這次建置的版本字串
 $deadline = (Get-Date).AddSeconds(180); $result = 'TIMEOUT'
 while ((Get-Date) -lt $deadline) {
   if ((fastboot devices) -match 'fastboot') { $result = 'BACK_IN_FASTBOOT'; break }
