@@ -48,7 +48,7 @@ int main(void)
 {
 	reset(); set_alt(1); first_packet(96000, 0); work(); set_alt(0); work();
 	check("PCM stream then alt 0", "[UAC_STATE=START UAC_SRATE=96000 UAC_FORMAT=PCM UAC_SETUP=TRUE] [UAC_STATE=STOP UAC_SRATE=0 UAC_FORMAT=UNKNOW] ");
-	/* review case: START PCM delivered, alt 0 queued, DSD first packet before the work runs */
+	/* START PCM delivered, alt 0 queued, DSD first packet before the work runs */
 	reset(); set_alt(1); first_packet(96000, 0); work(); set_alt(0); set_alt(2); first_packet(192000, 1); work(); set_alt(0); work();
 	check("PCM, quick switch to DSD before the work runs, alt 0",
 	      "[UAC_STATE=START UAC_SRATE=96000 UAC_FORMAT=PCM UAC_SETUP=TRUE] [UAC_STATE=STOP UAC_SRATE=0 UAC_FORMAT=UNKNOW] "
@@ -63,7 +63,7 @@ int main(void)
 	{ int n = 0; for (char *p = log_; (p = strstr(p, "UAC_STATE")); p++) n++;
 	  int ok = n == 8 && strstr(log_, "UAC_SRATE=48005") && strstr(log_ + strlen(log_) - 50, "STOP"); fails += !ok;
 	  printf("%s queue full: 6 streams queued, the newest 4 kept in order (%d events sent, last is STOP)\n", ok ? "PASS" : "FAIL", n); }
-	/* review round 3: START delivered, the work stalls, then STOP and four DSD START/STOP pairs (9 events) */
+	/* START delivered, the work stalls, then STOP and four DSD START/STOP pairs (9 events) */
 	reset(); set_alt(1); first_packet(44100, 0); work();
 	set_alt(0); for (int i = 0; i < 4; i++) { set_alt(2); first_packet(176400 + i, 1); set_alt(0); }
 	work();

@@ -7,7 +7,7 @@ not a boot/probe simulator, a full relocation checker, or a signature verifier.
 Nothing is mounted, built, patched, or executed; only --json writes a report.
 
 Usage:
-  python3 wsl-verify-all-modules.py --kernel-config out/.config \
+  python3 verify-all-modules.py --kernel-config out/.config \
       out/vmlinux.symvers [other/Module.symvers ...] --audio-mode legacy \
       --json verification.json
 One --kernel-config applies to all candidates; repeat it once per candidate

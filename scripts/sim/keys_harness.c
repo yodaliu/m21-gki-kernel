@@ -83,7 +83,7 @@ int main(void)
 	check("swap turned on while pressed", "115=1 115=0 ");
 	reset(); phys(&up, 1); phys(&dn, 1); phys(&up, 0); phys(&dn, 0);
 	check("two keys, no HOLD", "115=1 114=1 115=0 114=0 ");
-	/* review case: swap on, HOLD on physical volume-down only, wake with physical volume-up */
+	/* swap on, HOLD on physical volume-down only, wake with physical volume-up */
 	reset(); swap(1); dd.hold.key_voldown_is_hold = 1; up.suspended = dn.suspended = 1;
 	irq(&up, 1); up.suspended = dn.suspended = 0; deb(&up); deb(&dn); phys(&up, 0);
 	check("wake by vol-up with swap, resume reports both, release", "114=1 114=1 114=0 ");
@@ -93,7 +93,7 @@ int main(void)
 	check("wake by a held key (blocked)", "");
 	reset(); swap(1); up.suspended = 1; irq(&up, 1); swap(0); up.suspended = 0; deb(&up); phys(&up, 0);
 	check("wake with swap, swap off before release", "114=1 114=1 114=0 ");
-	/* review round 3: swap off before the resume scan, which reports every button; vol-up still held */
+	/* swap off before the resume scan, which reports every button; vol-up still held */
 	reset(); swap(1); up.suspended = dn.suspended = 1; irq(&up, 1);
 	swap(0); up.suspended = dn.suspended = 0; deb(&up); deb(&dn);
 	{ int held_ok = down[KEY_VOLUMEDOWN] == 1; phys(&up, 0);
@@ -101,7 +101,7 @@ int main(void)
 	  check("wake with swap, swap off, resume scans both, release", "114=1 114=1 114=0 "); }
 	reset(); phys(&up, 1); deb(&dn); phys(&up, 0);
 	check("scan of an idle key sends nothing", "115=1 115=0 ");
-	/* review round 4: vol-up held, swap on, vol-down pressed: it must not share code 115 with vol-up */
+	/* vol-up held, swap on, vol-down pressed: it must not share code 115 with vol-up */
 	reset(); phys(&up, 1); swap(1); phys(&dn, 1); phys(&dn, 0);
 	{ int mid_ok = down[KEY_VOLUMEUP] == 1; phys(&up, 0);
 	  if (!mid_ok) strcat(log_, "(115 up while vol-up held) ");
