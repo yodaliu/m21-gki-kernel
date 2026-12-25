@@ -1,6 +1,6 @@
 # 原廠 FiiO 模組的已知 bug
 
-還原 FW 1.1.0 的 36 個 FiiO/Quectel 私有模組（`fiio-modules/`）時，對照原廠 binary 和上機測試找到的問題。還原版原本刻意保留原廠行為，這些 bug 已在 commit `236abe0` 一次修正，其中第 10、11 項是修正後上機測試時才找到的；第 12 項和 Qualcomm 模組的兩個開機 WARNING 在 `1c4878d` 修正（原廠模組仍有這些 bug）；每一項標出修正內容，沒修的也註明。修正後的上機結果見「修正後的上機實測」。
+還原 FW 1.1.0 的 36 個 FiiO/Quectel 私有模組（`fiio-modules/`）時，對照原廠 binary 和上機測試找到的問題。還原版原本刻意保留原廠行為，這些 bug 已在 commit `236abe0` 一次修正，其中第 10、11 項是修正後上機測試時才找到的；第 12 項和 Qualcomm 模組的兩個開機 WARNING 在 `1c4878d` 修正，第 13 項是之後的靜態審查找到並修正的（原廠模組仍有這些 bug）；每一項標出修正內容，沒修的也註明。修正後的上機結果見「修正後的上機實測」。
 
 English: [BUGS_EN.md](BUGS_EN.md)
 
@@ -42,7 +42,7 @@ dac_core_module、fiio-charger-manager、fiio_gpio_key、fiio_headset_jack、fii
 
 ## 4. goodix_gt9xx_ts
 
-- **開機即有**：`gtp_request_irq()` 用 `request_threaded_irq()` 取得 IRQ（此時已啟用），接著把 `irq_is_disabled` 設成 1，再呼叫 `gtp_irq_enable()`。結果每次開機都會出現 `Unbalanced enable for IRQ <n>` 的 WARNING（IRQ 編號每次開機不同，例如 175、184、188） 和 backtrace。
+- **開機即有**：`gtp_request_irq()` 用 `request_threaded_irq()` 取得 IRQ（此時已啟用），接著把 `irq_is_disabled` 設成 1，再呼叫 `gtp_irq_enable()`。結果每次開機都會出現 `Unbalanced enable for IRQ <n>` 的 WARNING（IRQ 編號每次開機不同，例如 175、184、188）和 backtrace。
 - `gtp_drv_remove()` 呼叫 `remove_proc_entry("gt9xx_config", gtp_config_proc)`，把要刪的項目自己當成 parent 傳入，所以 `/proc/gt9xx_config` 永遠刪不掉；重新載入時會出現 `remove_proc_entry: name 'gt9xx_config'` 的 WARNING。
 - 另見第 1 項（sw_hold notifier）。
 - 螢幕關閉時（`power-off-sleep` 已關掉 regulator）卸載，`gtp_drv_remove()` 又呼叫一次 `gtp_power_off()`，出現 `unbalanced disables for eldo1_3v0` 的 WARNING。
@@ -99,7 +99,7 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 
 修正後上機測試時發現：ts_core 在載入時把觸控驅動（goodix 或 hynitron）的 `struct ts_device` 存進自己的 `device_used`，之後不再更新。觸控模組卸載後，`ts_core_set_vaild_tp(…, false)` 只清掉 `fiio_primary_modules` 裡的那一份，ts_core 的 `device_used` 仍指向已卸載的模組。msm_drm 每次開關螢幕都會呼叫 `is_gesture_wakeup()`，進而呼叫已釋放的 `get_gesture_enable()`，機器重開（實測：卸載 goodix 後按電源鍵亮屏，或重新載入 goodix 後關螢幕）。
 
-**已修正（`236abe0`）**：`get_vaild_tp_name()`、`is_gesture_wakeup()` 和三個 sysfs 屬性每次都用 `ts_core_get_vaild_tp()` 查目前有效的觸控驅動；`is_gesture_wakeup()` 也會檢查 `get_gesture_enable` 是否存在。
+**已修正（`236abe0`）**：ts_core 不再快取，每次都查目前有效的觸控驅動，並檢查 `get_gesture_enable` 是否存在。呼叫期間的鎖定見第 13 項。
 
 ## 12. cw221X 的唯讀屬性宣告成可寫
 
@@ -107,25 +107,35 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 
 **已修正（`1c4878d`）**：三個屬性改成 `0444`。修正後讀取的值不變。
 
-## 13. 解除綁定時的資源清理（gw-fpga、fiio_sw_hold、hynitron_touch）
+## 13. 解除綁定、probe 失敗與並行時的問題
 
-靜態審查找到的，只在解除綁定或 probe 中途失敗時才會出現；上機沒有測過解除綁定。
+靜態審查找到的，只在解除綁定、probe 中途失敗，或兩個流程同時執行時才會出現。修正後的正常開機與功能測過，解除綁定沒有上機測過。
 
-- **gw-fpga**：probe 沒有設定 SPI drvdata，remove 卻用 `spi_get_drvdata()` 取 FPGA manager，解除綁定時會解參考空指標；remove 還取消一個從未註冊的 regulator notifier，也沒有停止會自行重排的韌體名稱延遲工作、更新韌體工作和它的工作佇列；probe 失敗時不釋放記憶體。
-- **fiio_sw_hold**：remove 只取消 notifier 和 sysfs 屬性，IRQ、兩個延遲工作、GPIO 和配置的狀態都留著，模組卸載後 IRQ 可能跳進已卸載的程式碼；probe 失敗時對 devm 管理的 input device 再呼叫一次 `input_unregister_device()`，也沒有清掉全域指標。導出的 `report_sw_hold_key_check()` 在驅動不存在時會解參考空指標。
-- **hynitron_touch**：IRQ thread 會 `flush_workqueue()`，但 remove 先銷毀工作佇列才 `free_irq()`；IRQ 申請失敗時 remove 也會釋放沒申請到的 IRQ。M21 測試機是 goodix 觸控，hynitron 每次開機都會在偵測晶片時失敗並走 remove，但那時還沒申請 IRQ。
+**已修正**，各模組的原廠問題與修正後的行為：
 
-**已修正**：gw-fpga 在 manager 註冊成功後設定 drvdata，remove 依序停止 notifier、sysfs 和 manager，再同步取消兩個工作、銷毀工作佇列，最後釋放；probe 失敗時釋放已配置的資源。fiio_sw_hold 的 remove 依序停止 notifier、sysfs、IRQ，再同步取消兩個工作、釋放 GPIO 和狀態，並清掉全域指標；導出函式會先檢查驅動是否存在。hynitron_touch 記錄 IRQ 是否申請成功，remove 先釋放 IRQ，再取消所有工作並銷毀佇列。三個模組的函式大小因此和原廠不同（結果見 `results/fw-1.1.1.txt` 與 README）。
+- **gw-fpga**
+  - 原廠：probe 沒有設定 SPI drvdata，解除綁定時 remove 解參考空指標；remove 取消一個從未註冊的 regulator notifier，也沒有停止會自行重排的延遲工作、更新工作和工作佇列；三支電源 GPIO（`gpio,fpga_pwr_en` 等）從未釋放，還會讀寫、釋放申請失敗的 GPIO；probe 失敗時不釋放記憶體。
+  - 修正：manager 註冊成功後設定 drvdata；remove 依序停止 notifier、sysfs、manager，取消兩個工作，銷毀佇列後釋放。只使用和釋放實際申請成功的 GPIO。DT 指定的 CS 無法設定時 probe 失敗，查詢 GPIO 得到 `-EPROBE_DEFER` 時 probe 延後。
+- **fiio_sw_hold**
+  - 原廠：remove 留下 IRQ、兩個延遲工作、GPIO 和配置的狀態，卸載後 IRQ 可能跳進已釋放的程式碼；probe 失敗時對 devm 管理的 input device 多呼叫一次 `input_unregister_device()`，也沒有清掉全域指標；導出的 `report_sw_hold_key_check()` 在驅動不存在時解參考空指標。
+  - 修正：remove 依序停止 notifier、sysfs、IRQ，取消兩個工作，釋放 GPIO 和狀態並清掉全域指標。導出函式和 remove 共用一個 mutex，並先檢查驅動是否存在。
+- **hynitron_touch**
+  - 原廠：IRQ thread 會 `flush_workqueue()`，remove 卻先銷毀佇列才 `free_irq()`；IRQ 申請失敗時也會釋放它；韌體更新工作和回報工作在同一個佇列，更新以 `disable_irq()` 等 IRQ thread，IRQ thread 又 flush 該佇列，兩者可能互等。
+  - 修正：remove 先取消 ts_core、HOLD 通知、sysfs 和除錯工具這些入口，等會重新 enable IRQ 的韌體更新、resume、ESD 工作結束，再釋放 IRQ（只在申請成功時），最後取消回報工作並銷毀佇列。韌體更新改排在 `system_long_wq`。
+- **goodix_gt9xx_ts**
+  - 原廠：probe 在 IRQ 或輪詢 timer 啟動後失敗時，直接釋放仍在使用的 `ts`；到模組退出才向 ts_core 撤銷自己，那時 `ts` 已釋放。
+  - 修正：probe 失敗時先停止 IRQ 或 timer 再釋放；remove 一開始就撤銷。
+- **ts_core 與觸控驅動的選擇**（登錄在 `fiio_primary_modules`）
+  - 原廠：呼叫觸控驅動時沒有鎖，驅動可能同時被移除；兩個驅動同時 probe 可能都被選上；probe 失敗後選定仍保留，之後的 probe 都被拒絕；remove 沒有取消排程中的重試。
+  - 修正：從取得驅動到呼叫結束都持有讀寫鎖（`ts_core_hold_vaild_tp`、`ts_core_release_vaild_tp`），切換驅動時取寫入鎖，所以 remove 會等進行中的呼叫結束。`try_to_ping()` 在寫入鎖內檢查並選定；probe 全部成功、呼叫 `ts_core_set_vaild_tp_ready()` 之後，ts_core 才會呼叫它；probe 失敗會撤銷選定，而且只有目前選定的驅動能撤銷自己。ts_core 的 remove 會取消重試。
+- **msm_drm**
+  - 原廠：在鎖外比較觸控模組裡的面板名稱，並持續使用 ts_core 的 "ts module" 資料，即使 ts_core 已卸載。
+  - 修正（display-drivers 的 `0003` patch）：改呼叫 `fiio_primary_modules` 的 `ts_core_vaild_tp_is()`、`ts_core_gesture_wakeup()`，在鎖內完成。`fiio_primary_modules` 沒有這兩個符號時（原廠或舊的重建版），這個 msm_drm 不會載入，封裝檢查也會拒絕。
+- **fiio_load**
+  - 原廠：遍歷登錄清單執行 load_work 時沒有加鎖，`fiio_device_unregister()` 也不等正在執行的 load_work。
+  - 修正：改呼叫 `fiio_device_load_all()`，在清單快照上逐一執行，執行前確認驅動仍在清單中，執行期間持有讀寫鎖；`fiio_device_unregister()` 會等它結束才返回。
 
-第二輪審查後再補：gw-fpga 另外三支電源 GPIO（`gpio,fpga_pwr_en` 等）申請後也從未釋放，申請失敗時反而釋放沒拿到的 GPIO；現在記錄每支 GPIO 是否申請成功，失敗與 remove 時只釋放拿到的。fiio_sw_hold 的導出函式和 remove 改用同一個 mutex，避免取得指標後狀態被 remove 釋放。hynitron_touch 的 remove 改成先取消 ts_core、HOLD 通知、sysfs 和除錯工具這些入口，再等會重新 enable IRQ 的韌體更新、resume 和 ESD 工作結束，然後才釋放 IRQ，最後取消回報工作並銷毀佇列。
-
-第三輪審查後再補：gw-fpga 只讀寫實際申請成功的 GPIO（原廠只檢查編號有效，也會寫入申請失敗的腳位）；DT 有指定 CS 卻無法設定時 probe 失敗。ts_core 呼叫觸控驅動的函式時，從取得驅動到呼叫結束都持有 `fiio_primary_modules` 的讀寫鎖（新增導出 `ts_core_hold_vaild_tp`、`ts_core_release_vaild_tp`）；`ts_core_set_vaild_tp()` 切換驅動時取得寫入鎖，所以 remove 會等正在執行的 `screen_off` 等呼叫結束。hynitron 的韌體更新工作改排在 `system_long_wq`：IRQ thread 會 flush `hyn_workqueue`，更新工作又以 `disable_irq()` 等 IRQ thread，原廠兩者在同一佇列時會互等。
-
-第四輪審查後再補：`try_to_ping()` 只選定面板，probe 全部成功後呼叫新增導出 `ts_core_set_vaild_tp_ready()`，ts_core 才會呼叫它；probe 失敗會撤銷選定（原廠保留，之後的 probe 都被拒絕），也只有目前選定的面板能撤銷自己。Goodix 在 remove 一開始就撤銷，不再等到模組退出、`ts` 已釋放之後。msm_drm 的 display patch 0003 改呼叫 `fiio_primary_modules` 的新增導出 `ts_core_vaild_tp_is()`、`ts_core_gesture_wakeup()`，在鎖內比較面板名稱，不再讀 ts_core 的 "ts module" 資料（其結構維持原廠）；舊版 `fiio_primary_modules` 缺這兩個符號，新的 msm_drm 不會載入，封裝檢查也會拒絕。
-
-第五輪審查後再補：`try_to_ping()` 在寫入鎖內完成檢查與選定，兩個驅動同時 probe 不會都被選上；登錄表改為靜態（原廠首次使用時配置，未檢查失敗）。Goodix probe 在 IRQ 或輪詢 timer 已啟動後失敗時，先停止它再釋放 `ts`（原廠直接釋放，IRQ/timer 仍在跑）。ts_core 的 remove 取消排程中的重試工作。
-
-第六輪審查後再補：`fiio_load` 改呼叫新增導出 `fiio_device_load_all()`：在清單快照上逐一執行 load_work，執行前確認驅動仍在清單中，執行期間持有讀寫鎖；`fiio_device_unregister()` 移除項目後取寫入鎖，等正在執行的 load_work 結束才返回（原廠 `fiio_load` 不加鎖遍歷清單），所以 ts_core 的 remove 之後不會留下載入回呼剛排入的重試。gw-fpga 的 GPIO 查詢回傳 `-EPROBE_DEFER` 時 probe 延後，不再缺 CS 繼續。
+這些模組的函式大小因此和原廠不同（1.1.1 改過的模組見 `results/fw-1.1.1.txt`）。
 
 ## 修正後的上機實測
 

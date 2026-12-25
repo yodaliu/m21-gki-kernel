@@ -13,25 +13,26 @@ English: [README_EN.md](README_EN.md)
 | 路徑 | 內容 |
 |---|---|
 | `SOURCES` | 17 個 CodeLinaro 倉庫與釘選的 commit（格式 `路徑\|專案\|commit[\|tag]`；msm-kernel 另外釘選 tag，說明見檔頭） |
-| `bengal-m21.config` | 疊加在 `gki_defconfig` + `vendor/bengal_GKI.config` 上的設定 |
+| `bengal-m21.config`、`bengal-m21-slim.config` | 疊加在 `gki_defconfig` + `vendor/bengal_GKI.config` 上的設定；後者只在 `SLIM=1` 時再疊加 |
 | `modules/qcom-intree.list` | 218 個 msm-kernel 樹內模組 |
 | `modules/qcom-techpack.list` | 57 個 techpack（外部模組）模組 |
 | `modules/fiio-private.list` | 36 個原廠沒有公開原始碼的 FiiO/Quectel/第三方晶片模組（已在 `fiio-modules/` 還原） |
 | `patches/kernel_platform/msm-kernel/` | 樹內模組的 patch：6 個上游 commit（0001–0006）＋ 10 個從原廠模組還原的 FiiO/Quectel 修改（0007–0016）＋ camera 需要的 Quectel 標頭（0017）＋ 消除開機 WARNING 的 WALT 修正（0018，見 BUGS.md）＋ FW 1.1.1 的 dwc3、USB 音訊卸載修改（0019–0020） |
 | `patches/vendor/qcom/opensource/<techpack>/` | techpack 的 patch：audio-kernel、bt-kernel、camera-kernel、display-drivers、graphics-kernel、securemsm-kernel、wlan/qcacld-3.0（上游 commit／revert ＋ 還原的 FiiO／Quectel 修改；graphics-kernel 的 0003 是消除開機 WARNING 的修正，見 BUGS.md） |
-| `symvers/fiio-private.symvers`、`symvers/quectel.symvers` | FiiO 私有模組 `fiio_primary_modules` 導出給 msm_drm 的 5 個符號，以及 gpiolib-quectel、quectel_cci_driver 導出給 camera 的符號與 CRC（只有 ABI 中繼資料） |
+| `patches/extract-cert-openssl3.patch` | 讓 msm-kernel 的主機工具 `extract-cert` 能用 OpenSSL 3 建置 |
+| `symvers/` | 外部模組導出的符號與 CRC（只有 ABI 中繼資料）：`fiio-private.symvers` 是 `fiio_primary_modules` 導出給 msm_drm 的 5 個符號；`quectel.symvers` 是 gpiolib-quectel、quectel_cci_driver 導出給 camera 的符號，`quectel-slim.symvers` 是精簡版用的 |
 | `fiio-modules/` | 從原廠 binary 逆向還原的 FiiO 模組原始碼：`primary_modules/`（`fiio_primary_modules`，9 個 .c）、`test/`（4 個除錯／測試模組）、`extcon/`、`codecs/`、`input/`（按鍵、觸控、goodix gt9xx 與 hynitron 觸控、aw95016 GPIO 擴充晶片）、`usb/`（fusb302 與 aw35615 Type-C PD）、`misc/`、`leds/`、`underlay_modules/`、`fiio_config/`、`fpga/`（FPGA 載入與介面）、`board/`（類比板）、`power/`（電量計、充電 IC、電源板、charger manager）、`quectel/`（Quectel 的 gpio 層、CCI 橋接與測試、模組檢查）、`include/linux/`（Quectel 標頭，檔名與行號依原廠 camera.ko 的 DWARF）、`include/fiio/`（共用標頭，結構依原廠 DWARF），共 36 個模組 |
 | `results/qcom-intree.txt`、`results/qcom-techpack.txt` | 比對結果（每個模組一行） |
 | `results/fiio-modules.txt` | FiiO/Quectel 模組比對結果（每個模組一行） |
 | `results/fw-1.1.1.txt` | FW 1.1.1 改過的 6 個模組與 1.1.1 原廠的比對結果 |
 | `results/crc-verify.txt` | 換入重建模組後的 CRC 與載入順序驗證結果 |
-| `BUGS.md` | 原廠模組的已知 bug 與開機 WARNING（bug 大多在卸載時出現；已在 `236abe0`、`1c4878d` 修正） |
-| `module-lists/` | FW 1.1.0 原廠（1.1.1 相同） vendor_boot、vendor_dlkm、system_dlkm 的 `modules.load` 與 `modules.blocklist`（見最後一節） |
+| `BUGS.md` | 原廠模組的已知 bug、開機 WARNING 與修正內容 |
+| `module-lists/` | FW 1.1.0 原廠（1.1.1 相同）vendor_boot、vendor_dlkm、system_dlkm 的 `modules.load` 與 `modules.blocklist`（見最後一節） |
 | `../scripts/fetch-vendor-sources.sh` | 依 `SOURCES` 抓取原始碼（shallow fetch，約 1.5 GB） |
 | `../scripts/build-vendor-modules.sh` | 建置樹內模組（`kernel`）和 techpack（`techpacks`），預設 `all` |
 | `../scripts/compare-vendor-modules.py` | 比對原廠與重建的模組 |
 | `../scripts/mkimg.sh`、`../scripts/cpio-swap.py`、`../scripts/patch-vbmeta.py` | 把重建模組打包成 vendor_boot、vendor_dlkm、vbmeta 等映像（後兩支是 mkimg.sh 用的輔助程式，見最後一節） |
-| `../scripts/extract-gw-fpga-firmware.py`、`../scripts/extract-hynitron-firmware.py` | 建置時從原廠模組取出 FPGA bitstream 與觸控韌體，產生標頭（不收錄在 repo） |
+| `../scripts/module-firmware.py` | 建置時從原廠模組取出 FPGA bitstream 與觸控韌體，產生標頭（`extract`，不收錄在 repo）；打包前檢查重建模組裡的韌體和原廠相同（`check`） |
 | `../scripts/prepare-stock-modules.sh`、`../scripts/verify-all-modules.py` | 從韌體取出原廠三個分區的模組；離線驗證 CRC 與載入順序 |
 
 ## 使用方式
@@ -46,6 +47,12 @@ scripts/compare-vendor-modules.py ~/m21-vendor/stock ~/m21-vendor/dist \
 ```
 
 `~/m21-vendor/stock` 是原廠模組，放在同一個目錄（用 `scripts/prepare-stock-modules.sh` 從韌體取出 vendor_boot、vendor_dlkm、system_dlkm 後合併）。
+
+建置腳本的保護：
+
+- **補丁**：從 `SOURCES` 釘選的 commit 加上 `patches/` 算出每個檔案應有的內容，只寫入不同的檔案。checkout 裡若有自己的修改、staged 變更或符號連結，會列出來並停止，不寫入任何檔案。
+- **`TP_ONLY="audio kgsl"`**：只重編指定的 techpack（名稱見腳本裡的 `tp` 行）。每個 techpack 建置後會記下 variant 和輸入檔的指紋；要組成 dist 時，只要有任何一個和目前的原始碼不符，就列出來並停止，原有的 dist 不變。
+- **`m21-dist.sha256`**：dist 的模組清單。`mkimg.sh` 只打包和清單完全相同的 dist，手動換過、加入或移除模組都會被拒絕。
 
 比對方法：兩邊都用同一版 clang 建置，比較
 
@@ -69,7 +76,7 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
 
 - 原廠 vermagic 是 `5.15.41-gf7d0984aa5e2-dirty`。f7d0984aa5e2 不在任何公開倉庫中，是 FiiO/Quectel BSP 的 commit。
 - 公開基準是 msm-5.15 的 tag `KERNEL.PLATFORM.2.0.r12-01500-kernel.0`（5fc62c1db11e，2023-03-29，分支 `kernel.lnx.5.15.r16-rel`，即 LA.VENDOR.13.2.1.R2 用的 R12 kernel platform）。
-  - 依據：逐一建置候選 tag，比較完全相同的樹內模組數。r12-01500 有 206/218 相同（先前用的 r1-08500 只有 192）。
+  - 依據：逐一建置候選 tag，比較完全相同的樹內模組數。r12-01500 有 206/218 相同（r1-08500 只有 192）。
   - 原廠另外帶了 r12-01500 之後的 6 個上游 commit（gcc-khaje SDCC floor ops、4 個 WALT commit、dwc3 core 標為 syscore 裝置 f4a82a39），以原作者資訊收在 `patches/`。
   - 其餘差異是 FiiO/Quectel 的修改：用反組譯比對還原成原始碼 patch，重建後與原廠一致（見下方）。
 - 以下 techpack 取自 manifest `AU_LINUX_ANDROID_LA.VENDOR.13.2.0.R1.11.00.00.925.127`：securemsm、mmrm、wlan platform、fw-api、bt、dataipa、datarmnet、nfc。
@@ -92,9 +99,8 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
 - `mmrm-driver/test/`（mmrm_test_module）的原始碼沒有公開，只建置 driver。
 - qcacld 以 `TARGET_BUILD_VARIANT=user` 和 `WLAN_CTRL_NAME=wlan` 建置，與原廠相同：user build 不含 crash inject、pktlog、TX descriptor 重複偵測等除錯功能；`WLAN_CTRL_NAME` 會加入 framework 用來開關 Wi-Fi 的 `qcwlanstate` 字元裝置。
 - msm-kernel 的 `scripts/extract-cert.c` 套用 `vendor/patches/extract-cert-openssl3.patch`，讓主機工具能用 OpenSSL 3 建置。
-- `build-vendor-modules.sh` 會把 `vendor/patches/<路徑>/` 的 patch 依序套到該 checkout 的工作目錄；已套用過就跳過。
 - msm_drm 導入 FiiO 私有模組的 `fiio_device_register`、`fiio_device_get_data_by_name`，以及修正 bug 後多出的 `fiio_device_unregister`、`ts_core_vaild_tp_is`、`ts_core_gesture_wakeup`（原廠 msm_drm 沒有導入；後兩個只存在於重建的 `fiio_primary_modules`，CRC 取自重建結果）。建置時以 `KBUILD_EXTRA_SYMBOLS` 帶入 `symvers/fiio-private.symvers`，讓 msm_drm 記錄與 `fiio_primary_modules` 相同的 CRC。camera 同樣以 `symvers/quectel.symvers` 解析 gpiolib-quectel、quectel_cci_driver 的導入。
-- `techpacks` 最後建置 `fiio-modules`（複製到工作目錄外）：36 個模組在同一次 Kbuild 中建置，其他模組直接從 `fiio_primary_modules` 解析導入。
+- `techpacks` 最後建置 `fiio-modules`（先複製到 `$VWORK/fiio-modules`，不在 repo 內建置）：36 個模組在同一次 Kbuild 中建置，其他模組直接從 `fiio_primary_modules` 解析導入。
 - 還原模組的導出 CRC 除了下列例外都與原廠相同（`fiio_primary_modules` 46 個、fiio_config 8 個、fiio_underlay_modules 4 個、aw35615_whole 2 個，以及 fiio_sw_hold、cw221X_fuel_gauge、aw95016、quectel_cci_test 各 1 個）。例外是 gw-fpga 的 `fpga_ctrl_power_by_mode`（9 個中 8 個相同；原廠 fpga_audio_interface 導入它，所以重建的 gw-fpga 不能和原廠 fpga_audio_interface 混用），以及 gpiolib-quectel、quectel_cci_driver（見下方「限制」）。genksyms 的 CRC 會受各 .c 引入哪些標頭影響，所以各檔的 `#include` 是照 CRC 比對結果調整的（例如 `dac_dai.h` 用 `sound/asound.h` 而不是 `sound/pcm.h`）。
 
 ## 結果
@@ -149,18 +155,18 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 
 ### CRC 與載入驗證
 
-把 310 個重建模組（Qualcomm 274 個＋FiiO 還原 36 個）換進原廠三個分區的完整結構（共 487 個檔案；有些模組同時在 vendor_boot 和 vendor_dlkm），再用 `scripts/verify-all-modules.py` 對照 5.15.220-m21 的 `vmlinux.symvers` 離線驗證（5.15.223 的 KMI 與它完全相同，`crc_diff=0`）。結果在 `results/crc-verify.txt`：
+把 310 個重建模組（Qualcomm 274 個＋FiiO 還原 36 個）換進原廠三個分區的完整結構（共 487 個檔案；有些模組同時在 vendor_boot 和 vendor_dlkm），再用 `scripts/verify-all-modules.py` 對照 5.15.220-m21 的 `vmlinux.symvers` 離線驗證（5.15.223 的 KMI 與它完全相同；5.15.227 移除 2 個導出、改變 73 個 CRC，都沒有模組使用）。結果在 `results/crc-verify.txt`：
 
 - 原廠模組（基準）：PASS。
 - 換入重建模組後：
   - **0 個 CRC 不符**，共解析 23,088 個 kernel 符號參照與 2,437 個模組間參照，沒有缺少版本記錄的導入。重建的 aw95016 導入重建版 gpiolib-quectel，記錄的是重建版的 CRC。
-  - 載入順序檢查沒有錯誤（先前 qcacld 釘選得比原廠新，多導入 `qcom_va_md_*`，造成 4 個載入順序錯誤；改釘原廠版本後已消失）。
+  - 載入順序檢查沒有錯誤。
 
 這只是靜態的 ABI 與中繼資料檢查，不代表模組在硬體上能正常 probe 或運作。
 
 ### 限制
 
-36 個 FiiO/Quectel 私有模組沒有公開原始碼，全部依 Ghidra 反編譯和原廠 DWARF 重寫（Quectel 4 個沒有 DWARF，只依反編譯和反組譯重寫，結構和標頭取自原廠 camera.ko 的 DWARF）。比對結果如下，括號內為「相同函式數／總函式數」。除了另外註明的，導出、導入與字串都和原廠相同。這些結果（以及 `results/` 裡的檔案）是修正 [BUGS.md](BUGS.md) 之前、和原廠行為相同的版本；`236abe0` 修正後，有改到的模組函式大小會不同，`fiio_primary_modules` 多導出 `fiio_device_attribute_attach`／`_detach`，msm_drm 多導入 `fiio_device_unregister`。
+36 個 FiiO/Quectel 私有模組沒有公開原始碼，全部依 Ghidra 反編譯和原廠 DWARF 重寫（Quectel 4 個沒有 DWARF，只依反編譯和反組譯重寫，結構和標頭取自原廠 camera.ko 的 DWARF）。比對結果如下，括號內為「相同函式數／總函式數」。除了另外註明的，導出、導入與字串都和原廠相同。這些結果（以及 `results/` 裡的檔案）是修正 [BUGS.md](BUGS.md) 之前、和原廠行為相同的版本；修正後，有改到的模組函式大小會不同；`fiio_primary_modules` 多導出 `fiio_device_attribute_attach`／`_detach`、`fiio_device_load_all` 和 5 個 `ts_core_*` 函式（見 BUGS.md 第 13 項），msm_drm 多導入 `fiio_device_unregister`、`ts_core_vaild_tp_is`、`ts_core_gesture_wakeup`。
 
 #### IDENTICAL（25 個）
 
@@ -200,7 +206,7 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 
 - **fusb302**：暫存器存取改用 `fiio_regmap_*`、拿掉 VBUS_EN extcon、充電協定 `charger_protocol_qti module`（power role、VBUS 狀態、cc-only 模式切換）、角色切換時保留 VBUS（`preserve_vbus`）、插拔與 OTG 透過 notifier 通知、sysfs `cc_state`、以 UFP 連上後不進入 PD sink 協商（只清除 `work_continue`，PD 程式碼仍保留；FiiO 的 PD 請求本來也固定為 5V/3A）。
 - **goodix_gt9xx_ts**：ts_core 註冊（`try_to_ping`，探測失敗時延後重試）、6 個按鍵、`inversion-x`、依 version id 選 `goodix,cfg-data-bk%d`／`goodix,cfg-data%d`、hold 開關時丟棄觸控事件、sysfs `gt9xx_gesture_enable`、改由 ts_core 呼叫 suspend／resume（沒有 PM ops）。
-- **hynitron_touch**：cst36xxes、cst8xxT 與核心、sysfs（`hynselftest`）、手勢依原廠修正（手勢按鍵表最後多一個 `KEY_F11`）。`MODULE_IMPORT_NS(VFS_internal_...)` 是 5.15.220 的 `kernel_read` 需要的，原廠 5.15.41 沒有。
+- **hynitron_touch**：cst36xxes、cst8xxT 與核心、sysfs（`hynselftest`）、手勢依原廠修正（手勢按鍵表最後多一個 `KEY_F11`）。`MODULE_IMPORT_NS(VFS_internal_...)` 是 ACK 5.15 帶命名空間的 `kernel_read` 需要的，原廠模組沒有；main 的補丁 0002 已拿掉這個命名空間，保留它可以在未修改的 ACK 上載入。
 - **aw35615_whole**：拿掉 v1.7.4 新增的延伸訊息（電池容量／狀態、製造商資訊、sink cap ext、revision、source info）、VBUS-only 模式、計時器與 DPM 的 NULL 檢查和多出的 log；加回原廠的振盪器校正 `ProtocolTrimOscFun`、121 項的 PE 狀態名稱表與導出的 `aw_request_pr_swap`／`aw_request_dr_swap`。Port、PortConfig 等結構依原廠 DWARF，Type-C 與 PD 狀態機依反編譯調整。
 - **資料區比對後的修正**：fiio_snd_soc_dummy_dai 的取樣率上限改為 768 kHz 並加上 DSD 格式；power_board_m21 的 `is_had_dmode` 設為 true（沒設時 charger manager 完全不處理桌面模式）；ts_core 的平台驅動設 `suppress_bind_attrs`。這些只改資料，函式比對結果不變。
 
@@ -208,7 +214,7 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 
 - **power_supply 標頭**：原廠 kernel 的 `enum power_supply_property` 在 68 插入 `POWER_SUPPLY_PROP_CHARGING_ENABLED`，之後的值都比 GKI 大 1，`include/fiio/fiio_power_supply.h` 用原廠的編號。原廠的 `struct power_supply_config`（0x30）和 `struct power_supply_desc`（0x60）沒有 `ANDROID_KABI_RESERVE`，GKI 版各多 8 位元組，所以 charger manager 結構在 0x478 之後的位移都差 8，`fiio_charger_manager_probe` 也大 12 位元組。這是 kernel 標頭的差異，模組端無法修正。
 - **資料區剩下的差異**：power_supply_desc 的大小（同上，標頭差異）；qca_cld3_wlan 的 `wlan_hdd_wifi_config_policy` 原廠 82 項、重建版 87 項，使用它的 `SET_WIFI_CONFIGURATION`、`GET_WIFI_CONFIGURATION`（subcmd 74、75）的 `maxattr` 也是 81 對 86（重建版的 `qca_vendor.h` 屬性較多，只是多接受 5 個設定屬性）。hynitron_touch 不同晶片檔裡同名的 static 表（`fw_module`、`hyn_xx_fw`）只是編譯器編號順序不同，內容相同。
-- **韌體不收錄**：gw-fpga 的 FPGA bitstream 和 hynitron_touch 的觸控韌體都不在本 repo，建置時由 `scripts/extract-gw-fpga-firmware.py`、`scripts/extract-hynitron-firmware.py` 從原廠模組取出並產生標頭；找不到原廠模組時改用全零的資料建置（只能用於比對）。
+- **韌體不收錄**：gw-fpga 的 FPGA bitstream 和 hynitron_touch 的觸控韌體都不在本 repo，建置時由 `scripts/module-firmware.py` 從原廠模組取出並產生標頭；找不到原廠模組時改用全零的資料建置（只能用於比對，`mkimg.sh` 會拒絕打包）。
 - **Quectel 導出 CRC**（camera.ko 導入這些符號，所以重建的 Quectel 模組不能和原廠 camera.ko 混用；重建的 camera.ko 記錄的是重建版的 CRC，要一起替換）：
 
   | 模組 | 相同 | 說明 |
@@ -257,7 +263,7 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 
 完整結果在 `results/fw-1.1.1.txt`。1.1.1 的 kernel 還改了 FiiO 自己加的 USB 音訊 gadget 程式（`u_audio_iso_complete`），ACK 沒有這段，見 main 的指南 2.4 節。
 
-這 6 個模組的新行為還沒在實機上測過：USB DAC 模式、外接 USB DAC、HOLD 鎖定觸控（hynitron 機型）、按鍵和充電模式切換。
+實機測過（FW 1.1.1＋5.15.223）：精簡版搭配重建模組時，USB DAC 模式接 Windows 能播放並切換取樣率；外接 USB DAC（FiiO KA15）能播放。詳見 main README 的「驗證狀態」。還沒測過：HOLD 鎖定觸控（hynitron 機型）和充電模式切換。
 
 ## 精簡版 kernel 的模組
 
@@ -267,12 +273,11 @@ main 的精簡版（`VARIANT=slim scripts/build.sh`，見 main 的 README）會�
 SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-slim
 ```
 
-- `SLIM=1` 會在 `bengal-m21.config` 之後再合併 `vendor/bengal-m21-slim.config`。這個檔案是產生出來的：main 一般版與精簡版 `.config` 的差異（150 個關閉的選項），加上 `CONFIG_LRU_GEN_ENABLED=y`。fragment 改了就要重新產生，指令寫在檔頭。main 第二輪精簡（2026-12-05）加進來的 57 個選項不改變任何 CRC，少掉的導出符號也沒有模組使用，所以之前重建的模組照樣能用；用 `olddefconfig` 確認過，套上新設定後沒有任何 `=m` 模組消失。
+- `SLIM=1` 會在 `bengal-m21.config` 之後再合併 `vendor/bengal-m21-slim.config`。這個檔案是產生出來的：main 一般版與精簡版 `.config` 的差異（150 個關閉的選項），加上 `CONFIG_LRU_GEN_ENABLED=y`。fragment 改了就要重新產生，指令寫在檔頭。
 - camera.ko 改用 `vendor/symvers/quectel-slim.symvers`：gpiolib-quectel 的兩個導出 CRC 隨 KMI 改變。
-- system_dlkm 的 `zram.ko`、`zsmalloc.ko` 是 GKI 模組，要從 main 的精簡版建置取得（`make … O=~/out-m21-slim modules`）。
+- system_dlkm 的 `zram.ko`、`zsmalloc.ko` 是 GKI 模組，`mkimg.sh` 會從 main 的精簡版建置（`KOUT`）取用，打包前要先在那裡建好（`make … O=~/out-m21-slim modules`）。
 - `mmrm_test_module` 沒有原始碼，無法重建；它本來就被封鎖，不影響開機。
-- 換入後用 `verify-all-modules.py` 對精簡版的 `vmlinux.symvers` 驗證。
-- `SLIM=1 scripts/mkimg.sh` 打包五個映像到 `~/m21-vendor/images-slim`：
+- `SLIM=1 scripts/mkimg.sh` 打包五個映像到 `~/m21-vendor/images-slim`，輸出前會用 `verify-all-modules.py` 對精簡版的 `vmlinux.symvers` 驗證：
   - vendor_dlkm、system_dlkm、vendor_boot：原廠內容，模組換成重建版並 strip debug info。
   - vbmeta：原廠 vbmeta，換掉上面三個分區的描述子。簽章因此失效，只有已解鎖的 bootloader 會接受。
   - boot：由精簡版 Image 打包。
@@ -283,4 +288,4 @@ SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-s
 
   不加 `SLIM=1` 時，`scripts/mkimg.sh` 為一般版 kernel 打包 `~/m21-vendor/dist` 的模組，只輸出 vendor_dlkm、vendor_boot、vbmeta 到 `~/m21-vendor/images`。system_dlkm 和 boot 維持原狀（原廠 system_dlkm、main 的 boot），用來換上修正過的模組（見 [BUGS.md](BUGS.md)）。
 
-2026-12-03 在 M21 實測：除了 `mmrm_test_module`，CRC 驗證 0 錯誤；310 個模組載入，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常。2026-12-04 換上含 WARNING 修正（`1c4878d`）的版本重測：開機 WARNING 0 個，DSD 播放與關螢幕後喚醒也正常（見 [BUGS.md](BUGS.md)）。2026-12-05 只把 boot 換成第二輪精簡＋KernelSU 的 kernel，其他分區沿用這些模組：310 個模組載入、開機 WARNING 0 個，功能正常。
+2026-12-03 在 M21 實測：除了 `mmrm_test_module`，CRC 驗證 0 錯誤；310 個模組載入，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常。2026-12-04 換上含 WARNING 修正（`1c4878d`）的版本重測：開機 WARNING 0 個，DSD 播放與關螢幕後喚醒也正常（見 [BUGS.md](BUGS.md)）。2026-12-05 只把 boot 換成內建 KernelSU 的精簡版 kernel，其他分區沿用這些模組：310 個模組載入、開機 WARNING 0 個，功能正常。

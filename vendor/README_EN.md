@@ -10,7 +10,23 @@ The regular M21 kernel loads the stock modules unchanged, so it does not need th
 
 Chinese version with full detail: [README.md](README.md)
 
-Known bugs and boot WARNINGs of the stock modules, fixed in `236abe0` and `1c4878d`: [BUGS_EN.md](BUGS_EN.md)
+## Contents
+
+| Path | Contents |
+|---|---|
+| `SOURCES` | 17 CodeLinaro repositories and their pinned commits (format in the file header) |
+| `bengal-m21.config` | Options on top of `gki_defconfig` + `vendor/bengal_GKI.config`; `bengal-m21-slim.config` is what `SLIM=1` adds |
+| `modules/*.list` | Module names by origin: 218 in-tree, 57 techpack, 36 FiiO/Quectel (used by `compare-vendor-modules.py --only`) |
+| `patches/` | Patches for msm-kernel and the techpacks (see "Sources" and "Results"), and `extract-cert-openssl3.patch` for a host tool |
+| `symvers/` | Export CRCs (ABI metadata only) of FiiO/Quectel modules that msm_drm and camera import from |
+| `fiio-modules/` | Source of the 36 FiiO/Quectel modules, reconstructed from the stock binaries |
+| `module-lists/` | Stock load lists and blocklists |
+| `results/` | Comparison and verification results |
+| `BUGS_EN.md` | Known bugs and boot WARNINGs of the stock modules, and the fixes |
+| `../scripts/fetch-vendor-sources.sh`, `../scripts/build-vendor-modules.sh` | Fetch the sources; build the modules |
+| `../scripts/compare-vendor-modules.py` | Compares rebuilt modules with stock |
+| `../scripts/module-firmware.py` | Takes the FPGA bitstream and touch firmware from the stock modules at build time (`extract`; not kept in the repo), and checks before packing that the rebuilt modules carry the same data (`check`) |
+| `../scripts/mkimg.sh`, `../scripts/cpio-swap.py`, `../scripts/patch-vbmeta.py` | Pack the rebuilt modules into images (the last two are helpers of mkimg.sh) |
 
 ## Usage
 
@@ -21,6 +37,12 @@ scripts/compare-vendor-modules.py ~/m21-vendor/stock ~/m21-vendor/dist --only ve
 ```
 
 The build needs clang r450784e at `~/toolchains/clang-r450784e` and `patch`. `stock/` is the stock modules from vendor_boot, vendor_dlkm and system_dlkm, merged into one directory.
+
+Safeguards in the build script:
+
+- **Patches**: the content every file should have is computed from the commit pinned in `SOURCES` plus `patches/`, and only files that differ are written. If a checkout has local edits, staged changes or symbolic links on those paths, they are listed and the script stops without writing anything.
+- **`TP_ONLY="audio kgsl"`** rebuilds only the named techpacks (the names are on the `tp` lines of the script). After each build the variant and a fingerprint of the inputs are recorded; if any techpack does not match the current sources when dist is assembled, it is listed, the script stops and the existing dist stays as it was.
+- **`m21-dist.sha256`** lists the modules of a dist. `mkimg.sh` packs only a dist that matches it exactly, so a module replaced, added or removed by hand is refused.
 
 The compare script checks:
 
@@ -46,7 +68,7 @@ Verdicts:
 
 - The stock vermagic `5.15.41-gf7d0984aa5e2-dirty` names a non-public FiiO/Quectel commit.
 - The tag was chosen by building candidate tags and counting identical in-tree modules (206/218).
-- `patches/kernel_platform/msm-kernel/` holds 6 upstream commits stock carries beyond the tag (gcc-khaje SDCC floor ops, 4 WALT commits, f4a82a39 dwc3 core as syscore device), 10 FiiO/Quectel changes reconstructed from the stock modules (0007–0016), the Quectel headers camera needs (0017), a WALT fix that removes a boot WARNING (0018, see BUGS_EN.md), and the FW 1.1.1 dwc3 and USB audio offload changes (0019–0020). `build-vendor-modules.sh` applies them, and skips them when already applied.
+- `patches/kernel_platform/msm-kernel/` holds 6 upstream commits stock carries beyond the tag (gcc-khaje SDCC floor ops, 4 WALT commits, f4a82a39 dwc3 core as syscore device), 10 FiiO/Quectel changes reconstructed from the stock modules (0007–0016), the Quectel headers camera needs (0017), a WALT fix that removes a boot WARNING (0018, see BUGS_EN.md), and the FW 1.1.1 dwc3 and USB audio offload changes (0019–0020).
 
 **Techpacks** come from manifest `AU_LINUX_ANDROID_LA.VENDOR.13.2.0.R1.11.00.00.925.127`.
 
@@ -114,17 +136,17 @@ Each remaining CLOSE module was checked by disassembly:
 - rmnet_core: all function sizes match; the count comes from how the compare tool handles same-name static functions.
 - msm_drm: all function sizes match; only the numbers of LTO-renamed static functions such as `_copy_from_user` and `readl` differ (for example `.7118` vs `.7119`).
 
-**CRC and load-order check** (`results/crc-verify.txt`): the 310 rebuilt modules (274 Qualcomm + 36 reconstructed FiiO) were swapped into the full stock partition trees (487 files) and checked with `scripts/verify-all-modules.py` against the 5.15.220-m21 `vmlinux.symvers` (the 5.15.223 KMI is identical, `crc_diff=0`).
+**CRC and load-order check** (`results/crc-verify.txt`): the 310 rebuilt modules (274 Qualcomm + 36 reconstructed FiiO) were swapped into the full stock partition trees (487 files) and checked with `scripts/verify-all-modules.py` against the 5.15.220-m21 `vmlinux.symvers` (the 5.15.223 KMI is identical; 5.15.227 removes 2 exports and changes 73 CRCs, none of which any module uses).
 
 - Stock passes.
 - With the rebuilt modules there are **0 CRC mismatches** (23,088 kernel and 2,437 inter-module references resolved; no import lacks a version record). The rebuilt aw95016 records the rebuilt gpiolib-quectel CRCs.
-- Load order has no errors. The 4 qca_cld3_wlan load-order errors (`qcom_va_md_*` imports of the newer qcacld) went away with the stock-matching pin.
+- Load order has no errors.
 
 This is a static ABI and metadata check. It does not test probing or behaviour on hardware.
 
 ### Limitations
 
-The 36 FiiO/Quectel private modules have no public source; all were rewritten from Ghidra decompilation and the stock DWARF (the 4 Quectel modules have no DWARF, so they were rewritten from decompilation and disassembly only, with structs and headers taken from the stock camera.ko DWARF). Results below; the figures in parentheses are matching functions / total functions. Unless noted, exports, imports and strings match stock. These results (and the files in `results/`) are from before the [BUGS_EN.md](BUGS_EN.md) fixes, when the reconstruction behaved like stock; after `236abe0` the functions it touches differ in size, `fiio_primary_modules` also exports `fiio_device_attribute_attach`/`_detach`, and msm_drm also imports `fiio_device_unregister`.
+The 36 FiiO/Quectel private modules have no public source; all were rewritten from Ghidra decompilation and the stock DWARF (the 4 Quectel modules have no DWARF, so they were rewritten from decompilation and disassembly only, with structs and headers taken from the stock camera.ko DWARF). Results below; the figures in parentheses are matching functions / total functions. Unless noted, exports, imports and strings match stock. These results (and the files in `results/`) are from before the [BUGS_EN.md](BUGS_EN.md) fixes, when the reconstruction behaved like stock; after them the functions they touch differ in size; `fiio_primary_modules` also exports `fiio_device_attribute_attach`/`_detach`, `fiio_device_load_all` and 5 `ts_core_*` functions (see item 13 of BUGS_EN.md), and msm_drm also imports `fiio_device_unregister`, `ts_core_vaild_tp_is` and `ts_core_gesture_wakeup`.
 
 #### IDENTICAL (25)
 
@@ -164,7 +186,7 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
 
 - **fusb302**: register access through `fiio_regmap_*`, no VBUS_EN extcon, a `charger_protocol_qti module` (power role, VBUS state, cc-only mode switch), VBUS kept across role switches (`preserve_vbus`), plug/OTG events sent through notifiers, a sysfs `cc_state`, and no PD sink negotiation after attaching as UFP (it only clears `work_continue`; the PD code is still there, and FiiO fixes the PD request at 5V/3A anyway).
 - **goodix_gt9xx_ts**: ts_core registration (`try_to_ping`, probe deferral on failure), 6 keys, `inversion-x`, `goodix,cfg-data-bk%d`/`goodix,cfg-data%d` chosen by the version id, touches dropped while the hold switch is on, a sysfs `gt9xx_gesture_enable`, and suspend/resume called by ts_core (no PM ops).
-- **hynitron_touch**: cst36xxes, cst8xxT, the core, sysfs (`hynselftest`) and gestures corrected to stock (the gesture key table ends with an extra `KEY_F11`). `MODULE_IMPORT_NS(VFS_internal_...)` is needed for `kernel_read` on 5.15.220; the stock 5.15.41 does not have it.
+- **hynitron_touch**: cst36xxes, cst8xxT, the core, sysfs (`hynselftest`) and gestures corrected to stock (the gesture key table ends with an extra `KEY_F11`). `MODULE_IMPORT_NS(VFS_internal_...)` is needed for the namespaced `kernel_read` of ACK 5.15; the stock module does not have it. Patch 0002 on main removes that namespace; the import is kept so the module also loads on an unmodified ACK.
 - **aw35615_whole**: the v1.7.4 extended messages (battery cap/status, manufacturer info, sink cap ext, revision, source info), the VBUS-only mode, the NULL checks in the timers and DPM getters and the extra logs are removed; the stock oscillator trim `ProtocolTrimOscFun`, the 121-entry PE state name table and the exported `aw_request_pr_swap`/`aw_request_dr_swap` are added. Port, PortConfig and the other structs follow the stock DWARF; the Type-C and PD state machines follow the decompilation.
 - **Fixes from the data comparison**: fiio_snd_soc_dummy_dai allows up to 768 kHz and the DSD formats; power_board_m21 sets `is_had_dmode` to true (without it the charger manager ignores desktop mode entirely); the ts_core platform driver sets `suppress_bind_attrs`. These change data only, so the function comparison is unchanged.
 
@@ -172,7 +194,7 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
 
 - **power_supply headers**: the stock kernel inserts `POWER_SUPPLY_PROP_CHARGING_ENABLED` at 68 in `enum power_supply_property`, so every later value is GKI + 1; `include/fiio/fiio_power_supply.h` uses the stock numbering. The stock `struct power_supply_config` (0x30) and `struct power_supply_desc` (0x60) have no `ANDROID_KABI_RESERVE`, while the GKI ones are 8 bytes larger, so charger-manager fields after 0x478 shift by 8 and `fiio_charger_manager_probe` is 12 bytes larger. That comes from the kernel headers and cannot be fixed in the module.
 - **Remaining data differences**: the power_supply_desc size (the header difference above); qca_cld3_wlan's `wlan_hdd_wifi_config_policy` has 82 entries in stock and 87 in the rebuild, and the `SET_WIFI_CONFIGURATION`/`GET_WIFI_CONFIGURATION` commands that use it (subcmd 74, 75) have `maxattr` 81 vs 86 (the rebuild's `qca_vendor.h` has more attributes, so it only accepts 5 more config attributes). In hynitron_touch, the same-named static tables of different chip files (`fw_module`, `hyn_xx_fw`) only swap compiler numbering; their contents match.
-- **Firmware not included**: the gw-fpga FPGA bitstream and the hynitron_touch firmware are not in this repo. `scripts/extract-gw-fpga-firmware.py` and `scripts/extract-hynitron-firmware.py` copy them at build time from the stock modules into generated headers; without the stock modules they build with all-zero data (good for comparison only).
+- **Firmware not included**: the gw-fpga FPGA bitstream and the hynitron_touch firmware are not in this repo. `scripts/module-firmware.py` copies them at build time from the stock modules into generated headers; without the stock modules they build with all-zero data (good for comparison only; `mkimg.sh` refuses to pack them).
 - **Quectel export CRCs** (camera.ko imports these symbols, so the rebuilt Quectel modules cannot be mixed with the stock camera.ko; the rebuilt camera.ko records the rebuilt CRCs, so swap them together):
 
   | Module | Match | Notes |
@@ -217,11 +239,11 @@ The load sequence is described in section 2.2 of [../docs/M21-Kernel-Guide_EN.md
 | fiio-charger-manager | `send_charge_type_store` records the plug state before sending `USB_PLUG=ON`, so the event is not sent twice | `fiio-modules/power/` | 50/53: `send_charge_type_store` matches; the rest as in 1.1.0 (header offsets, BUGS_EN.md fixes) |
 | fiio_gpio_key | Three more key-event log lines | `fiio-modules/input/keyboard/` | 8/9: only remove, which carries a BUGS_EN.md fix |
 | goodix_gt9xx_ts | I2C, doze and gesture errors are rate-limited and say more; suspend/resume check the irq wake return value | `fiio-modules/input/touchscreen/goodix_gt9xx_v281_fiio/` | 73/78: BUGS_EN.md fixes plus the known `gtp_get_fw_info` difference |
-| hynitron_touch | Registers for the HOLD switch (`notifier_sw_hold`): while held, all touches and keys are released and touch reports are dropped; suspend releases touches under the report lock | `fiio-modules/input/touchscreen/hynitron_cst/` | 196/221 (196/220 in 1.1.0): the rest as in 1.1.0, plus the remove fix of BUGS.md item 13 |
+| hynitron_touch | Registers for the HOLD switch (`notifier_sw_hold`): while held, all touches and keys are released and touch reports are dropped; suspend releases touches under the report lock | `fiio-modules/input/touchscreen/hynitron_cst/` | 196/221 (196/220 in 1.1.0): the rest as in 1.1.0, plus the fixes of BUGS_EN.md item 13 |
 
 Full results: `results/fw-1.1.1.txt`. The 1.1.1 kernel also changes FiiO's own USB audio gadget code (`u_audio_iso_complete`), which ACK does not have; see section 2.4 of the guide on main.
 
-The new behavior of these 6 modules is not yet tested on a device: USB DAC mode, an external USB DAC, HOLD locking the touch panel (hynitron units), keys, and charge-type switching.
+Tested on the device (FW 1.1.1, kernel 5.15.223): with the slim kernel and the rebuilt modules, USB DAC mode plays from Windows and switches sample rates; an external USB DAC (FiiO KA15) plays. See "Verification status" in the README on main. Not tested yet: HOLD locking the touch panel (hynitron units) and charge-type switching.
 
 ## Modules for the slim kernel
 
@@ -231,12 +253,11 @@ main's slim variant (`VARIANT=slim scripts/build.sh`, see main's README) changes
 SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-slim
 ```
 
-- `SLIM=1` also merges `vendor/bengal-m21-slim.config` after `bengal-m21.config`. The file is generated: the difference between main's regular and slim `.config` (150 options turned off), plus `CONFIG_LRU_GEN_ENABLED=y`. Regenerate it whenever the fragment changes; the command is in its header. The 57 options from main's second slim round (2026-12-05) change no CRC and no module uses the exports they remove, so the modules rebuilt before still work; `olddefconfig` confirms that no `=m` module disappears with the new file.
+- `SLIM=1` also merges `vendor/bengal-m21-slim.config` after `bengal-m21.config`. The file is generated: the difference between main's regular and slim `.config` (150 options turned off), plus `CONFIG_LRU_GEN_ENABLED=y`. Regenerate it whenever the fragment changes; the command is in its header.
 - camera.ko uses `vendor/symvers/quectel-slim.symvers`: the two gpiolib-quectel export CRCs change with the KMI.
-- `zram.ko` and `zsmalloc.ko` in system_dlkm are GKI modules; take them from main's slim build (`make … O=~/out-m21-slim modules`).
+- `zram.ko` and `zsmalloc.ko` in system_dlkm are GKI modules; `mkimg.sh` takes them from main's slim build (`KOUT`), so build them there before packing (`make … O=~/out-m21-slim modules`).
 - `mmrm_test_module` has no source and cannot be rebuilt; it is blocklisted, so booting is unaffected.
-- After swapping them in, verify with `verify-all-modules.py` against the slim `vmlinux.symvers`.
-- `SLIM=1 scripts/mkimg.sh` packs five images into `~/m21-vendor/images-slim`:
+- `SLIM=1 scripts/mkimg.sh` packs five images into `~/m21-vendor/images-slim`, after checking them with `verify-all-modules.py` against the slim `vmlinux.symvers`:
   - vendor_dlkm, system_dlkm, vendor_boot: stock content with the modules replaced by rebuilt copies stripped of debug info.
   - vbmeta: stock vbmeta with the descriptors of those three partitions replaced. This leaves the signature stale, so only an unlocked bootloader accepts it.
   - boot: packed from the slim Image.
@@ -247,4 +268,4 @@ SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-
 
   Without `SLIM=1`, `scripts/mkimg.sh` packs the modules in `~/m21-vendor/dist` for the regular kernel and writes only vendor_dlkm, vendor_boot and vbmeta to `~/m21-vendor/images`. system_dlkm and boot stay as they are (stock system_dlkm, boot from main); use it to put the fixed modules on the device (see [BUGS_EN.md](BUGS_EN.md)).
 
-Tested on the M21 on 2026-12-03: CRC verification shows 0 errors apart from `mmrm_test_module`; 310 modules load, and Wi-Fi, Bluetooth, USB, audio, touch and the media keys work. Retested on 2026-12-04 with the WARNING fixes (`1c4878d`): 0 boot WARNINGs, and DSD playback and waking after screen-off also work (see [BUGS_EN.md](BUGS_EN.md)). On 2026-12-05 only boot was replaced with the second-round slim kernel with KernelSU, the other partitions keeping these modules: 310 modules load, 0 boot WARNINGs, everything works.
+Tested on the M21 on 2026-12-03: CRC verification shows 0 errors apart from `mmrm_test_module`; 310 modules load, and Wi-Fi, Bluetooth, USB, audio, touch and the media keys work. Retested on 2026-12-04 with the WARNING fixes (`1c4878d`): 0 boot WARNINGs, and DSD playback and waking after screen-off also work (see [BUGS_EN.md](BUGS_EN.md)). On 2026-12-05 only boot was replaced with the slim kernel with built-in KernelSU, the other partitions keeping these modules: 310 modules load, 0 boot WARNINGs, everything works.

@@ -1,6 +1,6 @@
 # Known bugs in the stock FiiO modules
 
-Problems found while reconstructing the 36 FiiO/Quectel private modules of FW 1.1.0 (`fiio-modules/`), by comparing the stock binaries and by testing on the device. The reconstruction first kept the stock behaviour on purpose; these bugs are fixed in commit `236abe0`, items 10 and 11 being found while testing the fixes on the device; item 12 and two boot WARNINGs in Qualcomm modules are fixed in `1c4878d` (the stock modules still have them all). Each item says what was fixed, or that it was not. See "Device test after the fixes" for the results.
+Problems found while reconstructing the 36 FiiO/Quectel private modules of FW 1.1.0 (`fiio-modules/`), by comparing the stock binaries and by testing on the device. The reconstruction first kept the stock behaviour on purpose; these bugs are fixed in commit `236abe0`, items 10 and 11 being found while testing the fixes on the device; item 12 and two boot WARNINGs in Qualcomm modules are fixed in `1c4878d` ; item 13 was found and fixed in a later static review (the stock modules still have them all). Each item says what was fixed, or that it was not. See "Device test after the fixes" for the results.
 
 Chinese version: [BUGS.md](BUGS.md)
 
@@ -99,7 +99,7 @@ Found while testing the item 8 fix on the device: `fiio_externel_key_remove()` o
 
 Found while testing the fixes on the device: at load ts_core stores the touchscreen driver's `struct ts_device` (goodix or hynitron) in its own `device_used` and never updates it. When the touchscreen module is unloaded, `ts_core_set_vaild_tp(…, false)` clears only the copy in `fiio_primary_modules`, and ts_core's `device_used` still points into the unloaded module. msm_drm calls `is_gesture_wakeup()` on every screen on and off, which calls the freed `get_gesture_enable()`, and the device reboots (seen when turning the screen on after unloading goodix, and when turning it off after reloading goodix).
 
-**Fixed (`236abe0`)**: `get_vaild_tp_name()`, `is_gesture_wakeup()` and the three sysfs attributes look up the current driver with `ts_core_get_vaild_tp()` on every call; `is_gesture_wakeup()` also checks that `get_gesture_enable` is set.
+**Fixed (`236abe0`)**: ts_core no longer caches the driver; it looks up the current one on every call and checks that `get_gesture_enable` is set. Item 13 covers the locking during the call.
 
 ## 12. cw221X declares read-only attributes writable
 
@@ -107,25 +107,35 @@ Found while testing the fixes on the device: at load ts_core stores the touchscr
 
 **Fixed (`1c4878d`)**: the three attributes are `0444`. The values read are unchanged.
 
-## 13. Cleanup on unbind (gw-fpga, fiio_sw_hold, hynitron_touch)
+## 13. Problems on unbind, failed probe and concurrency
 
-Found by static review; these only matter on unbind or when probe fails halfway. Unbinding has not been tested on the device.
+Found by static review; these only matter on unbind, when probe fails halfway, or when two paths run at the same time. Normal boot and operation were tested with the fixes; unbinding was not tested on the device.
 
-- **gw-fpga**: probe never sets the SPI drvdata, yet remove takes the FPGA manager from `spi_get_drvdata()`, so unbinding dereferences NULL. Remove also unregisters a regulator notifier that is never registered and does not stop the self-rearming firmware-name delayed work, the update work or its workqueue; a failed probe leaks its memory.
-- **fiio_sw_hold**: remove only drops the notifier and the sysfs attributes; the IRQ, both delayed works, the GPIO and the allocated state stay, so after unloading the IRQ can jump into unloaded code. A failed probe calls `input_unregister_device()` on the devm-managed input device and leaves the global pointer set. The exported `report_sw_hold_key_check()` dereferences NULL when the driver is not there.
-- **hynitron_touch**: the IRQ thread calls `flush_workqueue()`, but remove destroys the workqueue before `free_irq()`; when requesting the IRQ fails, remove frees the IRQ it never got. The M21 test unit has Goodix touch: hynitron fails chip detection and runs remove on every boot, but before the IRQ is requested.
+**Fixed**. What stock does and what the fixed modules do:
 
-**Fixed**: gw-fpga sets the drvdata once the manager is registered; remove stops the notifier, sysfs and the manager, then cancels both works synchronously, destroys the workqueue and frees; a failed probe frees what it allocated. fiio_sw_hold's remove stops the notifier, sysfs and the IRQ, then cancels both works synchronously, frees the GPIO and the state and clears the global pointer; the exported function checks that the driver is there. hynitron_touch records whether the IRQ was requested; remove frees the IRQ first, then cancels every work and destroys the queue. The three modules' function sizes now differ from stock (see `results/fw-1.1.1.txt` and the README).
+- **gw-fpga**
+  - Stock: probe never sets the SPI drvdata, so remove dereferences NULL on unbind; remove unregisters a regulator notifier that was never registered and does not stop the self-rearming delayed work, the update work or the workqueue; the three power GPIOs (`gpio,fpga_pwr_en` and the others) are never freed, and GPIOs whose request failed are still driven, read and freed; a failed probe leaks its memory.
+  - Fixed: the drvdata is set once the manager is registered; remove stops the notifier, sysfs and the manager, cancels both works, destroys the queue and frees. Only GPIOs actually obtained are used and freed. A CS named in the DT that cannot be set up fails the probe, and a GPIO lookup returning `-EPROBE_DEFER` defers it.
+- **fiio_sw_hold**
+  - Stock: remove leaves the IRQ, both delayed works, the GPIO and the allocated state, so after unloading the IRQ can jump into freed code; a failed probe calls `input_unregister_device()` once too often on the devm-managed input device and leaves the global pointer set; the exported `report_sw_hold_key_check()` dereferences NULL when the driver is not there.
+  - Fixed: remove stops the notifier, sysfs and the IRQ, cancels both works, frees the GPIO and the state and clears the global pointer. The exported function shares a mutex with remove and checks that the driver is there.
+- **hynitron_touch**
+  - Stock: the IRQ thread calls `flush_workqueue()`, but remove destroys the queue before `free_irq()`, and frees the IRQ even if requesting it failed; the firmware update and the report work share one queue, and the update waits for the IRQ thread in `disable_irq()` while the IRQ thread flushes that queue, so each can wait for the other.
+  - Fixed: remove first drops the entry points (ts_core, the HOLD notifier, sysfs, the debug tool), waits for the firmware update, resume and ESD works that re-enable the IRQ, frees the IRQ (only if it was obtained), then cancels the report work and destroys the queue. The firmware update runs on `system_long_wq`.
+- **goodix_gt9xx_ts**
+  - Stock: a probe that fails after the IRQ or poll timer started frees `ts` while it is in use; the driver withdraws from ts_core only at module exit, after `ts` was freed.
+  - Fixed: a failing probe stops the IRQ or timer before freeing; remove withdraws first.
+- **ts_core and the choice of touch driver** (registered in `fiio_primary_modules`)
+  - Stock: calls into the touch driver take no lock, so the driver can be removed during a call; two drivers probing at once can both be selected; a failed probe keeps its selection, and every later probe is refused; remove does not cancel a pending retry.
+  - Fixed: a read-write lock is held from looking up the driver until the call returns (`ts_core_hold_vaild_tp`, `ts_core_release_vaild_tp`) and taken for writing when the driver changes, so remove waits for a call in progress. `try_to_ping()` checks and selects under the write lock; ts_core calls the driver only after its probe succeeded and called `ts_core_set_vaild_tp_ready()`; a failed probe withdraws the selection, and only the selected driver can withdraw itself. ts_core's remove cancels the retry.
+- **msm_drm**
+  - Stock: compares the panel name, which lives in the touch module, without the lock, and keeps using ts_core's "ts module" data even after ts_core is unloaded.
+  - Fixed (display-drivers patch `0003`): it calls `ts_core_vaild_tp_is()` and `ts_core_gesture_wakeup()` of `fiio_primary_modules`, which do the work under the lock. With a `fiio_primary_modules` that lacks them (stock or an older rebuild) this msm_drm does not load, and the packing check refuses the combination.
+- **fiio_load**
+  - Stock: walks the registry and runs the load_work hooks without a lock, and `fiio_device_unregister()` does not wait for a running hook.
+  - Fixed: it calls `fiio_device_load_all()`, which runs the hooks from a snapshot of the list, checks that each driver is still registered, and holds a read-write lock while a hook runs; `fiio_device_unregister()` returns only after it has finished.
 
-After a second review: gw-fpga never freed its three power GPIOs (`gpio,fpga_pwr_en` and the others) either, and freed a GPIO whose request had failed; each GPIO is now recorded when requested, and only those are freed on failure and in remove. fiio_sw_hold's exported function and remove share a mutex, so remove cannot free the state while the function uses it. hynitron_touch's remove first drops the entry points (ts_core, the HOLD notifier, sysfs, the debug tool), then waits for the firmware update, resume and ESD work that re-enable the IRQ, then frees the IRQ, and only then cancels the report work and destroys the queue.
-
-After a third review: gw-fpga drives and reads only the GPIOs whose request succeeded (stock checked only that the number was valid, and drove pins it never got); a CS named in the DT that cannot be set up fails the probe. ts_core holds a read-write lock of `fiio_primary_modules` from looking up the touch driver until the call into it returns (new exports `ts_core_hold_vaild_tp`, `ts_core_release_vaild_tp`); `ts_core_set_vaild_tp()` takes it for writing when the driver changes, so remove waits for a `screen_off` or similar call already running. hynitron's firmware update work runs on `system_long_wq`: the IRQ thread flushes `hyn_workqueue` and the update waits for the IRQ thread in `disable_irq()`, so in stock, with both on one queue, each waited for the other.
-
-After a fourth review: `try_to_ping()` only selects a panel; ts_core calls it once the probe succeeded and called the new export `ts_core_set_vaild_tp_ready()`. A failed probe withdraws the selection (stock kept it, and every later probe was refused), and only the selected panel can withdraw. Goodix withdraws at the start of remove, not at module exit after `ts` was freed. Display patch 0003 for msm_drm calls the new `fiio_primary_modules` exports `ts_core_vaild_tp_is()` and `ts_core_gesture_wakeup()`, which compare the panel name under the lock, instead of reading ts_core's "ts module" data (whose layout stays as stock); with an older `fiio_primary_modules` lacking the two symbols the new msm_drm does not load, and packing refuses it.
-
-After a fifth review: `try_to_ping()` checks and selects under the write lock, so two drivers probing at once cannot both be selected; the registry is static (stock allocated it on first use without checking). A Goodix probe failing after its IRQ or poll timer started stops it before freeing `ts` (stock freed it with the IRQ or timer still running). ts_core's remove cancels its pending retry work.
-
-After a sixth review: `fiio_load` calls the new export `fiio_device_load_all()`, which runs the load_work hooks from a snapshot of the list, checks that each driver is still registered, and holds a read-write lock while a hook runs; `fiio_device_unregister()` takes it for writing after removing the entry, so it returns only after a running hook has returned (stock `fiio_load` walked the list with no lock). ts_core's remove therefore leaves no retry that a running load hook just scheduled. A gw-fpga GPIO lookup returning `-EPROBE_DEFER` defers the probe instead of going on without a chip select.
+The function sizes of these modules therefore differ from stock (for those changed in 1.1.1 see `results/fw-1.1.1.txt`).
 
 ## Device test after the fixes
 
