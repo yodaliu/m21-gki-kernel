@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare rebuilt vendor modules against the stock FW 1.1.0 or 1.1.1 modules.
 
-usage: compare-vendor-modules.py STOCK_DIR BUILT_DIR [--json OUT] [--readelf PATH]
+usage: compare-vendor-modules.py STOCK_DIR BUILT_DIR [--only LIST] [--json OUT] [--readelf PATH]
 
 STOCK_DIR and BUILT_DIR are searched recursively for *.ko.  Modules are paired
 by module name (file name with '-' == '_').  For every pair the script compares

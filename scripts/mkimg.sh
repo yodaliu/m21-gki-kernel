@@ -70,7 +70,7 @@ grep -q '^CONFIG_DEBUG_INFO_BTF_MODULES=y' "$KOUT/.config" && kslim= || kslim=1 
 GKI=(); PARTS=(vendor_dlkm vendor_boot); IMGS=(vendor_dlkm vendor_boot vbmeta)
 if [ -n "$SLIM" ]; then
   GKI=("$KOUT/drivers/block/zram/zram.ko" "$KOUT/mm/zsmalloc.ko")
-  for f in "${GKI[@]}"; do [ -f "$f" ] || die "missing $f (make -C <ACK> O=$KOUT ARCH=arm64 LLVM=1 modules)"; done
+  for f in "${GKI[@]}"; do [ -f "$f" ] || die "missing $f: build the modules of the slim kernel (command in vendor/README_EN.md, \"Modules for the slim kernel\")"; done
   PARTS+=(system_dlkm); IMGS+=(system_dlkm boot-slim)
 fi
 
