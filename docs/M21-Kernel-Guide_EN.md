@@ -64,7 +64,7 @@ All manual commands for Sections 5–7 are written out, so you can do each step 
 | Slim kernel + built-in KernelSU + rebuilt modules (patches ②–④) | Only boot is flashed (the other partitions already hold the rebuilt modules). 310 modules load, 0 boot WARNINGs; Wi‑Fi, Bluetooth, USB, charging, audio, the keys and touch work; after installing the KernelSU Manager, `su` gives root |
 | Without patch ③ | Boots normally, but play/pause needs two presses |
 
-**Not yet tested over a long period**: suspend/resume and extended playback. Short tests of DSD playback and of waking after the screen turns off pass. The stock FW 1.1.1 modules have had the offline verification only (see Section 2.4); of 5.15.227, only the slim variant has been booted, temporarily (see "Verification status" in the README). For the test results of patches ⑤–⑪ and the USB DAC limitations, see "Verification status" in the README.
+**Not yet tested over a long period**: suspend/resume and playback for more than 30 minutes. Short tests of DSD playback and of waking after the screen turns off pass. The stock FW 1.1.1 modules have had the offline verification only (see Section 2.4); of 5.15.227, only the slim variant has been tested on the device (see "Verification status" in the README). For the test results of patches ⑤–⑪ and the USB DAC limitations, see "Verification status" in the README.
 
 ---
 
@@ -87,7 +87,7 @@ All manual commands for Sections 5–7 are written out, so you can do each step 
 | A/B partitions | **Required** | `adb shell getprop ro.boot.slot_suffix` returns a value | Stop; the procedure in Section 7 assumes A/B |
 | Root for backup | Recommended | See 7.3 | Without root, use the stock boot image from the firmware as the restoration source instead (7.3) |
 | SELinux permissive | Not a requirement | `adb shell getenforce` | This only describes the test device. This kernel does not change the SELinux mode; it has not been tested on a device in enforcing mode |
-| `veritymode=enforcing` | Not a requirement | — | Has no effect when flashing only boot; do not modify vbmeta or vendor partitions |
+| `veritymode=enforcing` | Not a requirement | — | Has no effect when flashing only boot; this document does not modify vbmeta or the vendor partitions |
 
 ### 2.1 Evidence That the Stock Kernel Is a GKI Build
 
@@ -106,7 +106,7 @@ All manual commands for Sections 5–7 are written out, so you can do each step 
    - The remaining modules are **loaded in parallel** in the background; individual failures are simply skipped.
    - Once all attempts finish, it sets `vendor.all.modules.ready=1`. During post-fs, `init.qti.kernel.rc` uses `wait_for_prop` to wait for this property.
 3. **system_dlkm**: `/vendor/bin/system_dlkm_modprobe.sh` uses the wildcard `/system_dlkm/lib/modules/*/` to find the directory and load zram and zsmalloc, so changes to `uname -r` do not affect it.
-4. **vermagic**: When modules carry CRCs (modversions), `same_magic()` skips the version string and compares only the flags `SMP preempt mod_unload modversions aarch64`. This allows modules for 5.15.41 to load directly into a kernel with a different version string (such as 5.15.223).
+4. **vermagic**: When modules carry CRCs (modversions), `same_magic()` skips the version string and compares only the flags `SMP preempt mod_unload modversions aarch64`. This allows modules for 5.15.41 to load directly into a kernel with a different version string (such as 5.15.227).
 
 ### 2.3 The Scope of “Compatible”: What the Numbers Mean
 
@@ -348,7 +348,7 @@ cd ~/m21-gki-kernel
 STOCK_BOOT=~/m21-fw/extracted/boot.img scripts/pack.sh ~/out-m21/arch/arm64/boot/Image ~/m21-boot.img
 ```
 
-`pack.sh` is equivalent to the following two commands and also checks that the header parameters match stock:
+`pack.sh` essentially runs the following two commands; it also passes the salt and fingerprint of the stock AVB footer and checks that the header parameters match stock:
 
 ```bash
 python3 ~/tools/mkbootimg/mkbootimg.py --header_version 4 --kernel ~/out-m21/arch/arm64/boot/Image \
@@ -471,7 +471,7 @@ The following example assumes “backed up `_a` in 7.3 and flashed `boot_a` in 7
      - `set_active` also clears the unbootable flag on `_a`.
 5. **Confirm**: After boot, `adb shell getprop ro.boot.slot_suffix` should return `_a`, and `adb shell uname -r` should show the original version.
 
-**Do not do the following**: Do not flash the other slot without a backup; do not modify vbmeta or vendor partitions.
+**Do not do the following**: Do not flash the other slot without a backup; do not modify vbmeta or a vendor partition on its own (the partitions the slim variant replaces are packed by `mkimg.sh` on the `vendor-modules` branch and flashed together).
 
 **If even fastboot is inaccessible**: The only options are to re-upgrade using official firmware or recover using EDL (QFIL). These are high-risk operations and are outside the scope of this document.
 
@@ -564,7 +564,7 @@ The following is compiled from community sources, and **not all of it has been t
   - This only describes that particular device; it cannot be generalized to all M21 units.
 - **SELinux permissive**: Mentioned in the same JM21 article. The test device is also Permissive.
 - **ABL uses a QCT test key**: A reverse-engineering conclusion from [iamcheyan/m21-baseos-assessment](https://github.com/iamcheyan/m21-baseos-assessment), not verified. Although the boot footer's fingerprint says `dev-keys`, that refers to the Android system signing key and does not prove that the bootloader uses a test key.
-- **When replacing only the boot partition, vbmeta/AVB does not need to be changed** (confirmed on the test device: actually flashed and booted). Modifying a hashtree-protected partition such as vendor_dlkm may still trigger dm-verity and requires separate handling.
+- **When replacing only the boot partition, vbmeta/AVB does not need to be changed** (confirmed on the test device: actually flashed and booted). When a hashtree-protected partition such as vendor_dlkm is modified, its descriptor in vbmeta must change too, or dm-verity is triggered; `mkimg.sh` on the `vendor-modules` branch handles both.
 
 ### 9.2 Community Rooting and Flashing Approaches
 

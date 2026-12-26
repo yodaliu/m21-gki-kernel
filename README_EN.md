@@ -41,12 +41,12 @@ The M21 is FiiO's Android portable music player (Snapdragon 680 / SM6225, Androi
 | `.github/workflows/build.yml` | GitHub Actions: builds the four combinations automatically and runs the KMI check (see "Build") |
 | `scripts/check-upstream.sh` | Checks whether ACK or KernelSU has a version newer than `UPSTREAM` (run weekly by `.github/workflows/upstream-check.yml`) |
 | `scripts/update-upstream.sh` | Rebases the patches onto a new upstream tag or commit and updates `UPSTREAM`, `patches/`, and the config |
-| `ksu-modules/m21-deep-idle/` | Optional KernelSU module: turns CPU deep idle, which the stock firmware disables, back on (see "CPU deep idle") |
-| `ksu-modules/m21-uac-fix/` | Optional KernelSU module: fixes the computer not detecting the M21 in USB DAC mode (see "USB DAC mode") |
+| `ksu-modules/m21-deep-idle/` | Optional KernelSU module: turns CPU deep idle, which the stock firmware disables, back on (see "KernelSU modules") |
+| `ksu-modules/m21-uac-fix/` | Optional KernelSU module: fixes the computer not detecting the M21 in USB DAC mode (see "KernelSU modules") |
 
 ## Requirements
 
-- Linux or WSL2 with `git make bc bison flex perl python3 openssl-devel elfutils-libelf-devel dwarves cpio lz4 kmod` installed (Fedora/CentOS package names).
+- Linux or WSL2 with the build packages (see Section 3 of the guide for the install command).
 - AOSP prebuilt clang **r450784e** in `~/toolchains/clang-r450784e` (see Section 3 of the guide for download instructions).
 - AOSP [mkbootimg](https://android.googlesource.com/platform/system/tools/mkbootimg) and [avbtool.py](https://android.googlesource.com/platform/external/avb), under `~/tools/` by default.
 - [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb, fastboot) for booting and flashing. With WSL2, run them on the Windows side, because WSL2 does not see USB devices by default.
@@ -83,14 +83,19 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 
 ## Verification status
 
-- **Regular kernel with the stock modules**: boots both when booted temporarily and after flashing, and loads as many modules as stock (310). Touch, keys, headphone output, volume, USB adb, charging, Wi-Fi, Bluetooth and DSD playback work. There are 6 boot WARNINGs, all from stock modules; with the fixed rebuilt modules of the `vendor-modules` branch there are none.
-- **Slim kernel (with built-in KernelSU) with the rebuilt modules**: 310 modules load, 0 boot WARNINGs, the functions above work, and KernelSU gives root.
-- **FW 1.1.1 stock modules**: the offline verification against the regular kernel passes; not yet tested on a device.
-- **5.15.227 (the current upstream version)**: all four combinations build and pass the KMI check, and so does the offline verification of the 1.1.0 and 1.1.1 stock modules against the regular kernel; the rebuilt modules of `vendor-modules` (regular and slim) pass the offline check done when packing. On 2026-12-26 the slim variant (with built-in KernelSU) was booted with `fastboot boot`, together with the rebuilt FW 1.1.1 modules flashed earlier for 5.15.223: 310 modules load, 0 boot WARNINGs, and touch, keys, HOLD, headphone output (including DSD), Bluetooth, Wi-Fi, charging and waking after the screen turns off work. Not tested yet: flashing it to boot, the regular variant, the rebuilt modules built for 5.15.227, and deep system suspend (never entered during the test). The other device results in this section come from 5.15.223 or earlier.
-- **Patches 0005–0011, slim kernel + built-in KernelSU + FW 1.1.1 rebuilt modules**: 310 modules load, 0 boot WARNINGs. In USB DAC mode (with `m21-uac-fix`) Windows plays sound, PCM rate changes from 44.1k to 384k work, and DoP DSD64 switches the output to DSD; `/proc/quec_*`, NTFS and microSD (detected about 10 s into boot) work.
+The current upstream version is 5.15.227. All offline checks pass: the build and KMI check of the four combinations, the verification of the 1.1.0 and 1.1.1 stock modules against the regular kernel, and the check of the rebuilt `vendor-modules` modules (regular and slim) done when packing.
+
+Results on the device:
+
+| Combination | Kernel | Result |
+|---|---|---|
+| Regular + stock modules (FW 1.1.0) | 5.15.223 or earlier | Boots both when booted temporarily and after flashing, and loads as many modules as stock (310). Touch, keys, headphone output, volume, USB adb, charging, Wi-Fi, Bluetooth and DSD playback work. There are 6 boot WARNINGs, all from stock modules; with the fixed rebuilt modules of the `vendor-modules` branch there are none |
+| Slim + built-in KernelSU + rebuilt modules (FW 1.1.1) | 5.15.227 (flashed 2026-12-26) | 310 modules load, 0 boot WARNINGs; touch, keys, HOLD, headphone output (including DSD), USB DAC mode, Bluetooth, Wi-Fi, charging, waking after the screen turns off and root work. Deep system suspend: in 31 minutes with USB unplugged and the screen off it suspended 97 times and was awake for only about 1 minute (3%). Each suspend logs one WARNING from `qseecom_dlkm`, which does not affect suspending (a bug of the stock module, see item 14 of `vendor/BUGS_EN.md` on the `vendor-modules` branch) |
+| Same, details of patches 0005–0011 | 5.15.223 | In USB DAC mode (with `m21-uac-fix`) Windows plays sound, PCM rate changes from 44.1k to 384k work, and DoP DSD64 switches the output to DSD; `/proc/quec_*`, NTFS and microSD (detected about 10 s into boot) work |
+| Same, patch 0010 with a FiiO KA15 | 5.15.223 | When FiiO Music takes the DAC in its exclusive mode (usbfs), the sound card disappears from the system. After a force-stop of FiiO Music the interface goes straight back to `snd-usb-audio` without replugging, and other programs can then play 44.1k to 768k sources (the system sends 384k at most). Only this DAC, and only release by ending the app, were tested |
+
 - **USB DAC limitations**: like stock, the M21 offers the computer rates up to 384 kHz only and takes the rate from the size of the first packet. If the computer resamples the audio (for example Windows shared mode fixed at 384 kHz), DoP DSD128 turns into noise; play it through ASIO or WASAPI exclusive mode. The 705.6/768 kHz rates of patch 0006 are converted to 192 kHz before the DAC in local playback, and in USB DAC mode the computer does not send them, so they are not used yet.
-- **Patch 0010, FW 1.1.1 + the 5.15.223 kernel**: tested with a FiiO KA15. When FiiO Music takes the DAC in its exclusive mode (usbfs), the sound card disappears from the system. After a force-stop of FiiO Music the interface goes straight back to `snd-usb-audio` without replugging, and other programs can then play 44.1k to 768k sources (the system sends 384k at most). Only this DAC, and only release by ending the app, were tested.
-- **Not yet verified**: long suspend/resume and playback runs; DSD128 through ASIO; devices with SELinux enforcing.
+- **Not yet verified**: the regular variant of 5.15.227; the FW 1.1.1 stock modules on a device; longer suspend/resume and playback runs (over 30 minutes); DSD128 through ASIO; devices with SELinux enforcing.
 
 ## Tracking Upstream
 
@@ -161,33 +166,34 @@ scripts/pack.sh dist-ksu/Image
 
 After flashing boot, install the KernelSU Manager of the same version as `KSU_TAG` from KernelSU's GitHub releases and grant root to apps in it. The kernel carries the signature hash of the official Manager and accepts only that app. If boot was patched with APatch before, `/data/adb/ap` and `/data/adb/apd` stay on the device; they do not affect KernelSU.
 
-## CPU deep idle (KernelSU module)
+## KernelSU modules
 
-The stock `/vendor/bin/init.kernel.post_boot-bengal.sh` ends with `configure_performance_parameters`, which sets `/sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled` to `Y` (comment in the script: disable low power mode). Idle CPUs then only use WFI and never enter C3 or the cluster's deeper states. The `-iot` variant of the script for another SoC, in the same directory, writes `N` at the same place. This is a vendor setting, not the kernel's, so a KernelSU module handles it and no partition is changed.
-
-`service.sh` in `ksu-modules/m21-deep-idle/` waits for `vendor.post_boot.parsed=1` (the post-boot script has run) and sets `sleep_disabled` back to `N`:
+Two optional modules correct settings of the stock vendor partition without changing any partition. They need KernelSU and are installed the same way:
 
 ```bash
-(cd ksu-modules/m21-deep-idle && zip -q /tmp/m21-deep-idle.zip module.prop service.sh)
-adb push /tmp/m21-deep-idle.zip /data/local/tmp/
-adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-deep-idle.zip'   # takes effect after a reboot
+m=m21-deep-idle        # or m21-uac-fix
+(cd ksu-modules/$m && zip -q /tmp/$m.zip module.prop service.sh)
+adb push /tmp/$m.zip /data/local/tmp/
+adb shell su -c "'/data/adb/ksud module install /data/local/tmp/$m.zip'"
 ```
 
-The same zip can also be installed from the Modules page of KernelSU Manager. To go back to the stock setting, disable or remove the module in the Manager and reboot.
+The same zip can also be installed from the Modules page of KernelSU Manager. Installing, enabling, disabling and removing a module all take effect **only after a reboot**; to go back to the stock behaviour, disable or remove the module.
+
+### CPU deep idle (`m21-deep-idle`)
+
+The stock `/vendor/bin/init.kernel.post_boot-bengal.sh` ends with `configure_performance_parameters`, which sets `/sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled` to `Y` (comment in the script: disable low power mode). Idle CPUs then only use WFI and never enter C3 or the cluster's deeper states. The `-iot` variant of the script for another SoC, in the same directory, writes `N` at the same place.
+
+The module's `service.sh` waits for `vendor.post_boot.parsed=1` (the post-boot script has run) and sets `sleep_disabled` back to `N`. Read the file as root to check it: `0` means deep idle is on, `1` means it is still off.
+
+The module only affects idle CPUs while the system is running. Suspending the whole device is built into Android and the kernel and does not depend on it.
 
 Measured (DSD playback, screen off, USB unplugged, 3 min 40 s per phase, on/off/on): average current 328.7 mA / 340.0 mA / 325.5 mA, about 13 mA (about 4%) less with deep idle on. Most of the power goes to the DAC and headphone amplifier, so the saving is small. With deep idle on, DSD and high-rate PCM played without noise or dropouts; after a reboot the module applied itself and the CPUs entered C3. Suspend and resume, Bluetooth and USB DAC output have not had a long test yet.
 
-## USB DAC mode (KernelSU module)
+### USB DAC mode (`m21-uac-fix`)
 
 When the M21 switches to USB DAC mode, the stock `/vendor/etc/init/hw/init.fiio.usb.rc` stops adbd, removes the USB gadget links named `f1` to `f9`, adds UAC2 and enables USB again. The Android USB gadget HAL names its links `function0` and `function1` (MTP and adb), so those stay. Enabling the gadget then has to bind the adb function that was just stopped, which fails (dmesg: `failed to start g1: -19`): the computer sees no device and the M21 keeps showing "waiting for connection".
 
-`service.sh` in `ksu-modules/m21-uac-fix/` checks every 2 seconds: when `sys.usb.config` is `uac2` and USB is not enabled, it removes the leftover `function*` links and enables USB again, once per switch, and writes one system log line (tag `m21_uac_fix`). Install it like the deep idle module:
-
-```bash
-(cd ksu-modules/m21-uac-fix && zip -q /tmp/m21-uac-fix.zip module.prop service.sh)
-adb push /tmp/m21-uac-fix.zip /data/local/tmp/
-adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-uac-fix.zip'   # takes effect after a reboot
-```
+The module's `service.sh` checks every 2 seconds: when `sys.usb.config` is `uac2` and USB is not enabled, it removes the leftover `function*` links and enables USB again, once per switch, and writes one system log line (tag `m21_uac_fix`).
 
 Tested: with the module installed, Windows detects the M21 USB audio device, and with patch 0005 (FiiO's changes to the USB audio gadget, see Section 2.5 of the guide) it plays sound. After switching back to normal mode adb does not come back by itself: turn USB debugging off and on again in the developer options.
 

@@ -64,7 +64,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 | 精簡版＋內建 KernelSU＋重建模組（補丁 ②–④） | 只寫入 boot（其他分區已換成重建模組）。310 個模組載入，開機 WARNING 0 個；Wi‑Fi、藍牙、USB、充電、音訊、按鍵與觸控正常；安裝 KernelSU Manager 後 `su` 取得 root |
 | 少了補丁 ③ | 能正常開機，但播放/暫停要按兩次才會動作 |
 
-**還沒長時間測試**：休眠喚醒、長時間播放。短時間的 DSD 播放與關螢幕後喚醒正常。原廠 FW 1.1.1 模組只做了離線驗證（見 2.4 節），5.15.227 只暫啟測試過精簡版（見 README 的「驗證狀態」）。補丁 ⑤–⑪ 的實測結果與 USB DAC 的已知限制見 README 的「驗證狀態」。
+**還沒長時間測試**：超過 30 分鐘的休眠喚醒與播放。短時間的 DSD 播放與關螢幕後喚醒正常。原廠 FW 1.1.1 模組只做了離線驗證（見 2.4 節），5.15.227 只實機測試過精簡版（見 README 的「驗證狀態」）。補丁 ⑤–⑪ 的實測結果與 USB DAC 的已知限制見 README 的「驗證狀態」。
 
 ---
 
@@ -87,7 +87,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 | A/B 分區 | **必須** | `adb shell getprop ro.boot.slot_suffix` 有值 | 停止，第 7 節的流程是以 A/B 為前提寫的 |
 | 備份用的 root | 建議 | 見 7.3 | 沒有 root 時，改用韌體裡的原廠 boot 作為還原依據（7.3） |
 | SELinux permissive | 不是條件 | `adb shell getenforce` | 只是測試機的狀態。本 kernel 不會改變 SELinux 模式；在 enforcing 的裝置上沒有測試過 |
-| `veritymode=enforcing` | 不是條件 | — | 只寫入 boot 時沒有影響；不要修改 vbmeta 或 vendor 分區 |
+| `veritymode=enforcing` | 不是條件 | — | 只寫入 boot 時沒有影響；本文不修改 vbmeta 或 vendor 分區 |
 
 ### 2.1 判定原廠為 GKI 建置的依據
 
@@ -106,7 +106,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
    - 其餘模組在背景**平行載入**，個別失敗只會略過。
    - 全部跑完後設定 `vendor.all.modules.ready=1`。`init.qti.kernel.rc` 在 post-fs 階段會 `wait_for_prop` 等這個屬性。
 3. **system_dlkm**：`/vendor/bin/system_dlkm_modprobe.sh` 用 `/system_dlkm/lib/modules/*/` 萬用字元找目錄，載入 zram 和 zsmalloc，所以不受 `uname -r` 改變影響。
-4. **vermagic**：模組帶有 CRC（modversions）時，`same_magic()` 會略過版本字串，只比對 `SMP preempt mod_unload modversions aarch64` 這些旗標。因此 5.15.41 的模組可以直接載入版本字串不同的 kernel（例如 5.15.223）。
+4. **vermagic**：模組帶有 CRC（modversions）時，`same_magic()` 會略過版本字串，只比對 `SMP preempt mod_unload modversions aarch64` 這些旗標。因此 5.15.41 的模組可以直接載入版本字串不同的 kernel（例如 5.15.227）。
 
 ### 2.3 「相容」的範圍：數字怎麼對應
 
@@ -348,7 +348,7 @@ cd ~/m21-gki-kernel
 STOCK_BOOT=~/m21-fw/extracted/boot.img scripts/pack.sh ~/out-m21/arch/arm64/boot/Image ~/m21-boot.img
 ```
 
-`pack.sh` 等同以下兩條指令，並會確認 header 參數和原廠一致：
+`pack.sh` 主要執行以下兩條指令，另外帶入原廠 AVB footer 的 salt 和 fingerprint，並確認 header 參數和原廠一致：
 
 ```bash
 python3 ~/tools/mkbootimg/mkbootimg.py --header_version 4 --kernel ~/out-m21/arch/arm64/boot/Image \
@@ -471,7 +471,7 @@ fastboot reboot
      - `set_active` 也會清除 `_a` 被標記成無法開機的狀態。
 5. **確認**：開機後執行 `adb shell getprop ro.boot.slot_suffix` 應為 `_a`，`adb shell uname -r` 應為原本的版本。
 
-**這些情況不要做**：不要寫入沒有備份的另一個 slot；不要修改 vbmeta 或 vendor 分區。
+**這些情況不要做**：不要寫入沒有備份的另一個 slot；不要單獨修改 vbmeta 或 vendor 分區（精簡版要換掉的分區，用 `vendor-modules` 分支的 `mkimg.sh` 打包並一起寫入）。
 
 **fastboot 也進不去時**：只能用官方韌體重新升級，或用 EDL（QFIL）救援。這些都屬於高風險操作，不在本文範圍內。
 
@@ -564,7 +564,7 @@ fastboot reboot
   - 這只代表這台機器，不能推論所有 M21 都是如此。
 - **SELinux permissive**：同一篇 JM21 文章有提到。測試機也是 Permissive。
 - **ABL 使用 QCT test key**：出自 [iamcheyan/m21-baseos-assessment](https://github.com/iamcheyan/m21-baseos-assessment) 的逆向結論，沒有驗證。boot footer 的 fingerprint 雖然是 `dev-keys`，但那是 Android 系統的簽章金鑰，不能拿來證明 bootloader 用的是 test key。
-- **只換 boot 分區時，不需要動 vbmeta/AVB**（測試機確認：已實際寫入並開機）。如果要修改 vendor_dlkm 這類使用 hashtree 的分區，仍可能觸發 dm-verity，需要另外處理。
+- **只換 boot 分區時，不需要動 vbmeta/AVB**（測試機確認：已實際寫入並開機）。如果要修改 vendor_dlkm 這類使用 hashtree 的分區，vbmeta 裡的描述子也要跟著換，否則會觸發 dm-verity；`vendor-modules` 分支的 `mkimg.sh` 會一起處理。
 
 ### 9.2 社群的 root 與刷機路線
 
