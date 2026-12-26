@@ -137,6 +137,14 @@ probe 先用 `devm_iio_channel_get()` 取得每個 channel，接著又手動 `ii
 
 這些模組的函式大小因此和原廠不同（1.1.1 改過的模組見 `results/fw-1.1.1.txt`）。
 
+## 14. qseecom_dlkm 休眠時取消未初始化的工作
+
+Qualcomm 的公開原始碼就有這個問題，重建版和原廠模組比對為 IDENTICAL。`qseecom_init_bus()` 只在 device tree 有 `qcom,support-bus-scaling` 時才初始化 `bw_scale_down_timer` 和 `bw_inactive_req_ws`，M21 沒有這個屬性；但 `qseecom_suspend()` 每次都會取消這兩者，所以每次休眠都在 `__flush_work()` 觸發一個 WARNING（2026-12-26 實測約 31 分鐘出現 98 次）。它不影響休眠，但每次都會印出 backtrace，沖掉 kernel log。
+
+靜態審查另外發現：如果休眠時 `clk_access_cnt` 不為 0，`qseecom_resume()` 會對未初始化的 timer 呼叫 `mod_timer()`，觸發 `BUG_ON(!timer->function)`。實測沒有發生過。
+
+**還沒修正。**
+
 ## 修正後的上機實測
 
 修正版（`236abe0`）寫入 M21 測試：

@@ -2,7 +2,7 @@
 
 The FiiO M21 FW 1.1.0 ships 311 vendor modules; FW 1.1.1 changes 6 of them, and the rebuilt modules follow 1.1.1 (see "FW 1.1.1"). 275 of the 311 are Qualcomm or upstream-Linux drivers. This directory rebuilds those 275 from public CodeLinaro sources and compares each one with the stock `.ko`. The other 36, FiiO/Quectel private modules without public source, are reconstructed from the stock binaries in `fiio-modules/`.
 
-The regular M21 kernel loads the stock modules unchanged, so it does not need these; the slim kernel needs every one of them (see the last section). The rebuilt modules also fix bugs and boot WARNINGs of the stock ones ([BUGS_EN.md](BUGS_EN.md)). The point is to see:
+The regular M21 kernel loads the stock modules unchanged, so it does not need these; the slim kernel needs every one of them (see "Modules for the slim kernel"). The rebuilt modules also fix bugs and boot WARNINGs of the stock ones ([BUGS_EN.md](BUGS_EN.md)). The point is to see:
 
 - which parts of the public source match stock exactly;
 - where FiiO/Quectel changed Qualcomm code;
@@ -36,7 +36,7 @@ scripts/build-vendor-modules.sh      # [kernel|techpacks|all]; ~10 min in-tree +
 scripts/compare-vendor-modules.py ~/m21-vendor/stock ~/m21-vendor/dist --only vendor/modules/qcom-techpack.list
 ```
 
-The build needs clang r450784e at `~/toolchains/clang-r450784e` and `patch`. `stock/` is the stock modules from vendor_boot, vendor_dlkm and system_dlkm, merged into one directory.
+The build needs clang r450784e at `~/toolchains/clang-r450784e` and `patch`; packing (`mkimg.sh`) also needs e2fsprogs, `fakeroot`, `lz4`, and the mkbootimg and avbtool.py main uses. `stock/` is the stock modules from vendor_boot, vendor_dlkm and system_dlkm, merged into one directory.
 
 Safeguards in the build script:
 
@@ -204,7 +204,6 @@ The 36 FiiO/Quectel private modules have no public source; all were rewritten fr
   | quectel_cci_driver | 2/9 | `quectel_cci_load_result`, and `quectel_cci_register_subdev` with `typedef int (*subdev_probe)(void *)`. The other 7 use camera types that the stock Quectel header seems to define itself, and those cannot be recovered from the binary |
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
-- **Hardware testing**: the FiiO changes are rewritten from decompilation. Every rebuilt module except mmrm_test_module (259 in vendor_boot, 226 in vendor_dlkm, including camera, the Quectel modules and aw95016) has been written to an M21 together and tested again after the fixes (`236abe0`); on 2026-12-04 the WARNING-free build (`1c4878d`) was tested on the regular 5.15.223 kernel, DSD playback in FiiO Music included. The test method and per-item results are in [BUGS_EN.md](BUGS_EN.md). Not tested yet: hynitron touch (the test unit uses goodix). The M21 has no camera, so camera.ko was only checked to load. Back up the stock partitions before writing any of them to a device; you do so at your own risk.
 
 ## Module load lists and blocklists
 
@@ -243,8 +242,6 @@ The load sequence is described in section 2.2 of [../docs/M21-Kernel-Guide_EN.md
 
 Full results: `results/fw-1.1.1.txt`. The 1.1.1 kernel also changes FiiO's own USB audio gadget code (`u_audio_iso_complete`), which ACK does not have; see section 2.4 of the guide on main.
 
-Tested on the device (FW 1.1.1, kernel 5.15.223): with the slim kernel and the rebuilt modules, USB DAC mode plays from Windows and switches sample rates; an external USB DAC (FiiO KA15) plays. See "Verification status" in the README on main. Not tested yet: HOLD locking the touch panel (hynitron units) and charge-type switching.
-
 ## Modules for the slim kernel
 
 main's slim variant (`VARIANT=slim scripts/build.sh`, see main's README) changes the CRCs of about 9,800 KMI symbols, so no stock module loads and every one must be replaced with a rebuilt one:
@@ -255,7 +252,13 @@ SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-
 
 - `SLIM=1` also merges `vendor/bengal-m21-slim.config` after `bengal-m21.config`. The file is generated: the difference between main's regular and slim `.config` (150 options turned off), plus `CONFIG_LRU_GEN_ENABLED=y`. Regenerate it whenever the fragment changes; the command is in its header.
 - camera.ko uses `vendor/symvers/quectel-slim.symvers`: the two gpiolib-quectel export CRCs change with the KMI.
-- `zram.ko` and `zsmalloc.ko` in system_dlkm are GKI modules; `mkimg.sh` takes them from main's slim build (`KOUT`), so build them there before packing (`make … O=~/out-m21-slim modules`).
+- `zram.ko` and `zsmalloc.ko` in system_dlkm are GKI modules; `mkimg.sh` takes them from main's slim build (`KOUT`), so build them in main's repo directory before packing (clang must be in `PATH`; without `BRANCH` and `KMI_GENERATION` the release string lacks `-android13-8`):
+
+  ```bash
+  . ./UPSTREAM
+  make -C ~/kernel-common O=~/out-m21-slim ARCH=arm64 LLVM=1 BRANCH=$UPSTREAM_BRANCH KMI_GENERATION=$KMI_GENERATION -j$(nproc) modules
+  ```
+
 - `mmrm_test_module` has no source and cannot be rebuilt; it is blocklisted, so booting is unaffected.
 - `SLIM=1 scripts/mkimg.sh` packs five images into `~/m21-vendor/images-slim`, after checking them with `verify-all-modules.py` against the slim `vmlinux.symvers`:
   - vendor_dlkm, system_dlkm, vendor_boot: stock content with the modules replaced by rebuilt copies stripped of debug info.
@@ -268,4 +271,18 @@ SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-
 
   Without `SLIM=1`, `scripts/mkimg.sh` packs the modules in `~/m21-vendor/dist` for the regular kernel and writes only vendor_dlkm, vendor_boot and vbmeta to `~/m21-vendor/images`. system_dlkm and boot stay as they are (stock system_dlkm, boot from main); use it to put the fixed modules on the device (see [BUGS_EN.md](BUGS_EN.md)).
 
-Tested on the M21 on 2026-12-03: CRC verification shows 0 errors apart from `mmrm_test_module`; 310 modules load, and Wi-Fi, Bluetooth, USB, audio, touch and the media keys work. Retested on 2026-12-04 with the WARNING fixes (`1c4878d`): 0 boot WARNINGs, and DSD playback and waking after screen-off also work (see [BUGS_EN.md](BUGS_EN.md)). On 2026-12-05 only boot was replaced with the slim kernel with built-in KernelSU, the other partitions keeping these modules: 310 modules load, 0 boot WARNINGs, everything works.
+## Tests on the device
+
+| Date | Kernel | Modules | Result |
+|---|---|---|---|
+| 2026-12-03 | slim | rebuilt for slim | 310 modules load; Wi-Fi, Bluetooth, USB, audio, touch and the media keys work |
+| 2026-12-04 | 5.15.223, regular and slim | with the boot WARNING fixes (`1c4878d`) | 0 boot WARNINGs; DSD playback in FiiO Music and waking after screen-off also work |
+| 2026-12-05 | slim + built-in KernelSU (only boot replaced) | same | 310 modules load, 0 boot WARNINGs, everything works |
+| 2026-12-12, 12-24 | 5.15.223, slim + built-in KernelSU | rebuilt FW 1.1.1 modules | USB DAC mode plays from Windows and switches sample rates; an external USB DAC (FiiO KA15) plays |
+| 2026-12-26 | 5.15.227, slim + built-in KernelSU | FW 1.1.1 modules rebuilt for 5.15.227 (with the fixes up to `595baaf`) | 310 modules load, 0 boot WARNINGs; touch, keys, HOLD, headphone output (including DSD), USB DAC mode, Bluetooth, Wi-Fi, charging and waking after screen-off work. Deep suspend works, but each suspend logs one WARNING from `qseecom_dlkm` (item 14 of [BUGS_EN.md](BUGS_EN.md)) |
+
+Every module written except `mmrm_test_module` was a rebuilt one (259 in vendor_boot, 226 in vendor_dlkm). The earlier tests (replacing modules batch by batch, unloading at runtime, the bug fixes) and how they were done are in [BUGS_EN.md](BUGS_EN.md).
+
+**Not tested yet**: hynitron touch, HOLD locking included (the test unit uses goodix); charge-type switching; unloading modules since the fixes of BUGS_EN.md item 13. The M21 has no camera, so camera.ko was only checked to load.
+
+The FiiO changes are rewritten from decompilation. Back up the stock partitions before writing any of these to a device; you do so at your own risk.

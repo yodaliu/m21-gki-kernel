@@ -137,6 +137,14 @@ Found by static review; these only matter on unbind, when probe fails halfway, o
 
 The function sizes of these modules therefore differ from stock (for those changed in 1.1.1 see `results/fw-1.1.1.txt`).
 
+## 14. qseecom_dlkm cancels uninitialised work on suspend
+
+This is in Qualcomm's public source, and the rebuilt module compares as IDENTICAL to stock. `qseecom_init_bus()` initialises `bw_scale_down_timer` and `bw_inactive_req_ws` only when the device tree has `qcom,support-bus-scaling`, which the M21 does not; `qseecom_suspend()` cancels both every time, so every suspend triggers a WARNING in `__flush_work()` (98 times in about 31 minutes on 2026-12-26). Suspending still works, but each one prints a backtrace and pushes older messages out of the kernel log.
+
+Static review also found that if `clk_access_cnt` is not 0 at suspend, `qseecom_resume()` calls `mod_timer()` on the uninitialised timer and hits `BUG_ON(!timer->function)`. This has not happened in testing.
+
+**Not fixed yet.**
+
 ## Device test after the fixes
 
 The fixed modules (`236abe0`) written to an M21:

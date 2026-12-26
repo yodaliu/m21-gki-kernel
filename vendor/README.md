@@ -1,6 +1,6 @@
 # 原廠 vendor 模組的公開原始碼還原
 
-FiiO M21 FW 1.1.0 共有 311 個 vendor 模組，FW 1.1.1 改了其中 6 個，重建模組已跟著更新（見「FW 1.1.1」一節）。其中 275 個屬於 Qualcomm（含上游 Linux 驅動），本目錄從 CodeLinaro 的公開原始碼重新建置這些模組，再逐一和原廠 `.ko` 比對；其餘 36 個 FiiO/Quectel 私有模組沒有公開原始碼，在 `fiio-modules/` 從原廠 binary 逆向還原。M21 的一般版 kernel 可以直接載入原廠模組（見 [../docs/M21-Kernel-Guide.md](../docs/M21-Kernel-Guide.md)），不一定要用這些模組；精簡版 kernel 則必須全部換成重建版（見最後一節）。重建模組也修正了原廠模組的 bug 和開機 WARNING（見 [BUGS.md](BUGS.md)）。這裡的用途是：
+FiiO M21 FW 1.1.0 共有 311 個 vendor 模組，FW 1.1.1 改了其中 6 個，重建模組已跟著更新（見「FW 1.1.1」一節）。其中 275 個屬於 Qualcomm（含上游 Linux 驅動），本目錄從 CodeLinaro 的公開原始碼重新建置這些模組，再逐一和原廠 `.ko` 比對；其餘 36 個 FiiO/Quectel 私有模組沒有公開原始碼，在 `fiio-modules/` 從原廠 binary 逆向還原。M21 的一般版 kernel 可以直接載入原廠模組（見 [../docs/M21-Kernel-Guide.md](../docs/M21-Kernel-Guide.md)），不一定要用這些模組；精簡版 kernel 則必須全部換成重建版（見「精簡版 kernel 的模組」）。重建模組也修正了原廠模組的 bug 和開機 WARNING（見 [BUGS.md](BUGS.md)）。這裡的用途是：
 
 - 確認公開原始碼的哪些部分和原廠完全一致；
 - 找出 FiiO/Quectel 修改過的部分；
@@ -27,17 +27,17 @@ English: [README_EN.md](README_EN.md)
 | `results/fw-1.1.1.txt` | FW 1.1.1 改過的 6 個模組與 1.1.1 原廠的比對結果 |
 | `results/crc-verify.txt` | 換入重建模組後的 CRC 與載入順序驗證結果 |
 | `BUGS.md` | 原廠模組的已知 bug、開機 WARNING 與修正內容 |
-| `module-lists/` | FW 1.1.0 原廠（1.1.1 相同）vendor_boot、vendor_dlkm、system_dlkm 的 `modules.load` 與 `modules.blocklist`（見最後一節） |
+| `module-lists/` | FW 1.1.0 原廠（1.1.1 相同）vendor_boot、vendor_dlkm、system_dlkm 的 `modules.load` 與 `modules.blocklist`（見「模組載入清單與封鎖清單」） |
 | `../scripts/fetch-vendor-sources.sh` | 依 `SOURCES` 抓取原始碼（shallow fetch，約 1.5 GB） |
 | `../scripts/build-vendor-modules.sh` | 建置樹內模組（`kernel`）和 techpack（`techpacks`），預設 `all` |
 | `../scripts/compare-vendor-modules.py` | 比對原廠與重建的模組 |
-| `../scripts/mkimg.sh`、`../scripts/cpio-swap.py`、`../scripts/patch-vbmeta.py` | 把重建模組打包成 vendor_boot、vendor_dlkm、vbmeta 等映像（後兩支是 mkimg.sh 用的輔助程式，見最後一節） |
+| `../scripts/mkimg.sh`、`../scripts/cpio-swap.py`、`../scripts/patch-vbmeta.py` | 把重建模組打包成 vendor_boot、vendor_dlkm、vbmeta 等映像（後兩支是 mkimg.sh 用的輔助程式，見「精簡版 kernel 的模組」） |
 | `../scripts/module-firmware.py` | 建置時從原廠模組取出 FPGA bitstream 與觸控韌體，產生標頭（`extract`，不收錄在 repo）；打包前檢查重建模組裡的韌體和原廠相同（`check`） |
 | `../scripts/prepare-stock-modules.sh`、`../scripts/verify-all-modules.py` | 從韌體取出原廠三個分區的模組；離線驗證 CRC 與載入順序 |
 
 ## 使用方式
 
-需求與主 kernel 相同（WSL2/Linux、clang r450784e 在 `~/toolchains/clang-r450784e`），另外需要 `patch`。工作目錄預設為 `~/m21-vendor`（可用 `VWORK` 改）。
+需求與主 kernel 相同（WSL2/Linux、clang r450784e 在 `~/toolchains/clang-r450784e`），另外需要 `patch`；打包（`mkimg.sh`）還需要 e2fsprogs、`fakeroot`、`lz4`，以及 main 用的 mkbootimg 和 avbtool.py。工作目錄預設為 `~/m21-vendor`（可用 `VWORK` 改）。
 
 ```bash
 scripts/fetch-vendor-sources.sh            # 抓取並 checkout 到釘選的 commit
@@ -224,7 +224,6 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
   | quectel_cci_driver | 2/9 | `quectel_cci_load_result`，以及用 `typedef int (*subdev_probe)(void *)` 的 `quectel_cci_register_subdev`。另外 7 個含 camera 型別，原廠 Quectel 標頭應該自帶一份，內容無法從 binary 還原 |
   | quectel_cci_test | 1/1 | `quectel_cci_test_func` |
 
-- **上機實測**：還原的 FiiO 修改是依反編譯結果重寫的。除了 mmrm_test_module，全部重建模組（vendor_boot 259 個、vendor_dlkm 226 個，含 camera、Quectel 模組與 aw95016）已同時寫進 M21 實測，修正 bug 後（`236abe0`）也重新測過；2026-12-04 又在 5.15.223 一般版 kernel 上測過消除 WARNING 的版本（`1c4878d`，含 FiiO Music 播放 DSD）。測試方法與逐項結果見 [BUGS.md](BUGS.md)。尚未實測：hynitron 觸控（測試機用的是 goodix）。M21 沒有相機，camera.ko 只確認能載入。寫進裝置前務必備份原廠分區，風險自負。
 
 ## 模組載入清單與封鎖清單
 
@@ -263,8 +262,6 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 
 完整結果在 `results/fw-1.1.1.txt`。1.1.1 的 kernel 還改了 FiiO 自己加的 USB 音訊 gadget 程式（`u_audio_iso_complete`），ACK 沒有這段，見 main 的指南 2.4 節。
 
-實機測過（FW 1.1.1＋5.15.223）：精簡版搭配重建模組時，USB DAC 模式接 Windows 能播放並切換取樣率；外接 USB DAC（FiiO KA15）能播放。詳見 main README 的「驗證狀態」。還沒測過：HOLD 鎖定觸控（hynitron 機型）和充電模式切換。
-
 ## 精簡版 kernel 的模組
 
 main 的精簡版（`VARIANT=slim scripts/build.sh`，見 main 的 README）會改變約 9,800 個 KMI 符號的 CRC，原廠模組都無法載入，必須全部換成重建版：
@@ -275,7 +272,13 @@ SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-s
 
 - `SLIM=1` 會在 `bengal-m21.config` 之後再合併 `vendor/bengal-m21-slim.config`。這個檔案是產生出來的：main 一般版與精簡版 `.config` 的差異（150 個關閉的選項），加上 `CONFIG_LRU_GEN_ENABLED=y`。fragment 改了就要重新產生，指令寫在檔頭。
 - camera.ko 改用 `vendor/symvers/quectel-slim.symvers`：gpiolib-quectel 的兩個導出 CRC 隨 KMI 改變。
-- system_dlkm 的 `zram.ko`、`zsmalloc.ko` 是 GKI 模組，`mkimg.sh` 會從 main 的精簡版建置（`KOUT`）取用，打包前要先在那裡建好（`make … O=~/out-m21-slim modules`）。
+- system_dlkm 的 `zram.ko`、`zsmalloc.ko` 是 GKI 模組，`mkimg.sh` 會從 main 的精簡版建置（`KOUT`）取用，打包前要先在 main 的 repo 目錄建好（clang 要在 `PATH` 裡；少了 `BRANCH` 和 `KMI_GENERATION`，版本字串會缺 `-android13-8`）：
+
+  ```bash
+  . ./UPSTREAM
+  make -C ~/kernel-common O=~/out-m21-slim ARCH=arm64 LLVM=1 BRANCH=$UPSTREAM_BRANCH KMI_GENERATION=$KMI_GENERATION -j$(nproc) modules
+  ```
+
 - `mmrm_test_module` 沒有原始碼，無法重建；它本來就被封鎖，不影響開機。
 - `SLIM=1 scripts/mkimg.sh` 打包五個映像到 `~/m21-vendor/images-slim`，輸出前會用 `verify-all-modules.py` 對精簡版的 `vmlinux.symvers` 驗證：
   - vendor_dlkm、system_dlkm、vendor_boot：原廠內容，模組換成重建版並 strip debug info。
@@ -288,4 +291,18 @@ SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-s
 
   不加 `SLIM=1` 時，`scripts/mkimg.sh` 為一般版 kernel 打包 `~/m21-vendor/dist` 的模組，只輸出 vendor_dlkm、vendor_boot、vbmeta 到 `~/m21-vendor/images`。system_dlkm 和 boot 維持原狀（原廠 system_dlkm、main 的 boot），用來換上修正過的模組（見 [BUGS.md](BUGS.md)）。
 
-2026-12-03 在 M21 實測：除了 `mmrm_test_module`，CRC 驗證 0 錯誤；310 個模組載入，Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常。2026-12-04 換上含 WARNING 修正（`1c4878d`）的版本重測：開機 WARNING 0 個，DSD 播放與關螢幕後喚醒也正常（見 [BUGS.md](BUGS.md)）。2026-12-05 只把 boot 換成內建 KernelSU 的精簡版 kernel，其他分區沿用這些模組：310 個模組載入、開機 WARNING 0 個，功能正常。
+## 實機測試
+
+| 日期 | kernel | 模組 | 結果 |
+|---|---|---|---|
+| 2026-12-03 | 精簡版 | 精簡版重建模組 | 310 個模組載入；Wi-Fi、藍牙、USB、音訊、觸控與媒體鍵正常 |
+| 2026-12-04 | 5.15.223，一般版與精簡版 | 含開機 WARNING 修正（`1c4878d`） | 開機 WARNING 0 個；FiiO Music 播放 DSD、關螢幕後喚醒也正常 |
+| 2026-12-05 | 精簡版＋內建 KernelSU（只換 boot） | 同上 | 310 個模組載入，開機 WARNING 0 個，功能正常 |
+| 2026-12-12、12-24 | 5.15.223，精簡版＋內建 KernelSU | FW 1.1.1 重建模組 | USB DAC 模式接 Windows 能播放並切換取樣率；外接 USB DAC（FiiO KA15）能播放 |
+| 2026-12-26 | 5.15.227，精簡版＋內建 KernelSU | 為 5.15.227 重編的 FW 1.1.1 模組（含 `595baaf` 為止的修正） | 310 個模組載入，開機 WARNING 0 個；觸控、按鍵、HOLD、耳機輸出（含 DSD）、USB DAC 模式、藍牙、Wi-Fi、充電與關螢幕後喚醒正常。深層休眠正常，但每次休眠有一個 `qseecom_dlkm` 的 WARNING（[BUGS.md](BUGS.md) 第 14 項） |
+
+除了 `mmrm_test_module`，寫入的都是重建模組（vendor_boot 259 個、vendor_dlkm 226 個）。更早的逐批替換、執行中卸載和 bug 修正的測試方法與結果見 [BUGS.md](BUGS.md)。
+
+**還沒測過**：hynitron 觸控，包括 HOLD 鎖定（測試機用的是 goodix）；充電模式切換；BUGS.md 第 13 項修正之後的模組卸載。M21 沒有相機，camera.ko 只確認能載入。
+
+還原的 FiiO 修改是依反編譯結果重寫的。寫進裝置前務必備份原廠分區，風險自負。
