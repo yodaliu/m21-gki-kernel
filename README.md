@@ -90,7 +90,7 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 | 組合 | kernel | 結果 |
 |---|---|---|
 | 一般版＋原廠模組（FW 1.1.0） | 5.15.223 或更早 | 暫啟與寫入後都能正常開機，載入的模組數和原廠相同（310 個）；觸控、按鍵、耳機輸出、音量、USB adb、充電、Wi-Fi、藍牙與 DSD 播放正常。開機時有 6 個 WARNING，都來自原廠模組；換上 `vendor-modules` 分支修正過的重建模組後為 0 個 |
-| 精簡版＋內建 KernelSU＋重建模組（FW 1.1.1） | 5.15.227（2026-12-26 寫入） | 310 個模組載入，開機 WARNING 0 個；觸控、按鍵、HOLD、耳機輸出（含 DSD）、USB DAC 模式、藍牙、Wi-Fi、充電、關螢幕後喚醒與 root 正常。系統深層休眠：拔掉 USB、關螢幕 31 分鐘，成功休眠 97 次，系統只醒著約 1 分鐘（3%）。每次休眠會出現一個來自 `qseecom_dlkm` 的 WARNING，不影響休眠（原廠模組的 bug，見 `vendor-modules` 分支的 `vendor/BUGS.md` 第 14 項） |
+| 精簡版＋內建 KernelSU＋重建模組（FW 1.1.1） | 5.15.227（2026-12-26 寫入） | 310 個模組載入，開機 WARNING 0 個；觸控、按鍵、HOLD、耳機輸出（含 DSD）、USB DAC 模式、藍牙、Wi-Fi、充電、關螢幕後喚醒與 root 正常。系統深層休眠：拔掉 USB、關螢幕 31 分鐘，成功休眠 97 次，系統只醒著約 1 分鐘（3%）。當時的 `qseecom_dlkm` 帶有和原廠相同的 bug，每次休眠會出現一個 WARNING，不影響休眠；現在的重建模組已修正（見 `vendor-modules` 分支的 `vendor/BUGS.md` 第 14 項） |
 | 同上，補丁 0005–0011 的細項 | 5.15.223 | USB DAC 模式（搭配 `m21-uac-fix`）接 Windows 能出聲，PCM 44.1k～384k 的取樣率切換正常，DoP 的 DSD64 會切到 DSD 輸出；`/proc/quec_*`、NTFS、microSD（開機約 10 秒時偵測到）正常 |
 | 同上，補丁 0010 接 FiiO KA15 | 5.15.223 | FiiO Music 以獨佔模式（usbfs）拿走 DAC 後，音效卡會從系統消失；強制停止 FiiO Music 後，介面立即還給 `snd-usb-audio`，不必重插，其他程式接著能以 44.1k～768k 的音源播放（系統最高送出 384k）。只測過這一台 DAC 和「程式結束」這種釋放方式 |
 
