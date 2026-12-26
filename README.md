@@ -42,12 +42,12 @@ A custom kernel for the FiiO M21 (Snapdragon 680 / SM6225, FW 1.1.0 and 1.1.1, A
 | `scripts/check-upstream.sh` | 檢查 ACK 和 KernelSU 有沒有比 `UPSTREAM` 更新的版本（`.github/workflows/upstream-check.yml` 每週執行） |
 | `scripts/update-upstream.sh` | 把補丁搬到新的上游 tag 或 commit 上，並更新 `UPSTREAM`、`patches/` 和 config |
 | `vendor/`、`scripts/{fetch,build,compare}-vendor-*`、`scripts/mkimg.sh` | 從 CodeLinaro 公開原始碼重建 Qualcomm 的 vendor 模組（msm-kernel 樹內 + techpack），並和原廠比對：275 個中有 266 個完全相同；另從原廠 binary 逆向還原全部 36 個 FiiO/Quectel 私有模組（見 [vendor/README.md](vendor/README.md)） |
-| `ksu-modules/m21-deep-idle/` | 選用的 KernelSU 模組：重新開啟原廠關掉的 CPU 深度省電（見「CPU 深度省電」） |
-| `ksu-modules/m21-uac-fix/` | 選用的 KernelSU 模組：修正切到 USB DAC 模式後電腦認不到 M21 的問題（見「USB DAC 模式」） |
+| `ksu-modules/m21-deep-idle/` | 選用的 KernelSU 模組：重新開啟原廠關掉的 CPU 深度省電（見「KernelSU 模組」） |
+| `ksu-modules/m21-uac-fix/` | 選用的 KernelSU 模組：修正切到 USB DAC 模式後電腦認不到 M21 的問題（見「KernelSU 模組」） |
 
 ## 需求
 
-- Linux 或 WSL2，並安裝 `git make bc bison flex perl python3 openssl-devel elfutils-libelf-devel dwarves cpio lz4 kmod`（套件名稱以 Fedora／CentOS 為例）。
+- Linux 或 WSL2，加上建置用的套件（安裝指令見指南第 3 節）。
 - AOSP prebuilt clang **r450784e**，放在 `~/toolchains/clang-r450784e`（下載方式見指南第 3 節）。
 - AOSP 的 [mkbootimg](https://android.googlesource.com/platform/system/tools/mkbootimg) 和 [avbtool.py](https://android.googlesource.com/platform/external/avb)，預設路徑為 `~/tools/`。
 - [Android platform-tools](https://developer.android.com/tools/releases/platform-tools)（adb、fastboot），用來暫啟和寫入。用 WSL2 時要在 Windows 端執行，因為 WSL2 預設看不到 USB 裝置。
@@ -84,14 +84,19 @@ fastboot flash boot_<slot> dist/M21-boot-*.img
 
 ## 驗證狀態
 
-- **一般版，搭配原廠模組**：暫啟與寫入後都能正常開機，載入的模組數和原廠相同（310 個）；觸控、按鍵、耳機輸出、音量、USB adb、充電、Wi-Fi、藍牙與 DSD 播放正常。開機時有 6 個 WARNING，都來自原廠模組；換上 `vendor-modules` 分支修正過的重建模組後為 0 個。
-- **精簡版（含內建 KernelSU），搭配重建模組**：310 個模組載入，開機 WARNING 0 個，上述功能正常，KernelSU 可以取得 root。
-- **FW 1.1.1 原廠模組**：對一般版的離線驗證通過，還沒有實機測試。
-- **5.15.227（目前的上游版本）**：四種組合都建置成功並通過 KMI 比對，1.1.0、1.1.1 原廠模組對一般版的離線驗證也通過；`vendor-modules` 的重建模組（一般版與精簡版）也通過封裝時的離線檢查。2026-12-26 用 `fastboot boot` 暫啟精簡版（內建 KernelSU），搭配先前在 5.15.223 上寫入的 FW 1.1.1 重建模組：310 個模組載入，開機 WARNING 0 個，觸控、按鍵、HOLD、耳機輸出（含 DSD）、藍牙、Wi-Fi、充電、關螢幕後喚醒正常。還沒測試：寫入 boot、一般版、用 5.15.227 新編的重建模組、系統深層休眠（測試期間沒有進入）。本節其他實機結果來自 5.15.223 或更早的版本。
-- **補丁 0005–0011，精簡版＋內建 KernelSU＋FW 1.1.1 重建模組**：310 個模組載入，開機 WARNING 0 個。USB DAC 模式（搭配 `m21-uac-fix`）接 Windows 能出聲，PCM 44.1k～384k 的取樣率切換正常，DoP 的 DSD64 會切到 DSD 輸出；`/proc/quec_*`、NTFS、microSD（開機約 10 秒時偵測到）正常。
+目前的上游版本是 5.15.227。離線檢查全部通過：四種組合的建置與 KMI 比對、1.1.0 和 1.1.1 原廠模組對一般版的驗證，以及 `vendor-modules` 重建模組（一般版與精簡版）封裝時的驗證。
+
+實機結果：
+
+| 組合 | kernel | 結果 |
+|---|---|---|
+| 一般版＋原廠模組（FW 1.1.0） | 5.15.223 或更早 | 暫啟與寫入後都能正常開機，載入的模組數和原廠相同（310 個）；觸控、按鍵、耳機輸出、音量、USB adb、充電、Wi-Fi、藍牙與 DSD 播放正常。開機時有 6 個 WARNING，都來自原廠模組；換上 `vendor-modules` 分支修正過的重建模組後為 0 個 |
+| 精簡版＋內建 KernelSU＋重建模組（FW 1.1.1） | 5.15.227（2026-12-26 寫入） | 310 個模組載入，開機 WARNING 0 個；觸控、按鍵、HOLD、耳機輸出（含 DSD）、USB DAC 模式、藍牙、Wi-Fi、充電、關螢幕後喚醒與 root 正常。系統深層休眠：拔掉 USB、關螢幕 31 分鐘，成功休眠 97 次，系統只醒著約 1 分鐘（3%）。每次休眠會出現一個來自 `qseecom_dlkm` 的 WARNING，不影響休眠（原廠模組的 bug，見 `vendor-modules` 分支的 `vendor/BUGS.md` 第 14 項） |
+| 同上，補丁 0005–0011 的細項 | 5.15.223 | USB DAC 模式（搭配 `m21-uac-fix`）接 Windows 能出聲，PCM 44.1k～384k 的取樣率切換正常，DoP 的 DSD64 會切到 DSD 輸出；`/proc/quec_*`、NTFS、microSD（開機約 10 秒時偵測到）正常 |
+| 同上，補丁 0010 接 FiiO KA15 | 5.15.223 | FiiO Music 以獨佔模式（usbfs）拿走 DAC 後，音效卡會從系統消失；強制停止 FiiO Music 後，介面立即還給 `snd-usb-audio`，不必重插，其他程式接著能以 44.1k～768k 的音源播放（系統最高送出 384k）。只測過這一台 DAC 和「程式結束」這種釋放方式 |
+
 - **USB DAC 的已知限制**：M21 和原廠一樣只向電腦宣告到 384 kHz，並從第一個封包的大小判斷取樣率。電腦端如果把音訊重新取樣（例如 Windows 共用模式固定在 384 kHz），DoP 的 DSD128 會被破壞成雜訊；請用 ASIO 或 WASAPI 獨佔模式播放。補丁 0006 的 705.6/768 kHz 在本機播放時會先降到 192 kHz 再送進 DAC，USB DAC 模式下電腦也不會送這兩種取樣率，所以還沒有實際用上。
-- **補丁 0010，FW 1.1.1＋5.15.223 版 kernel**：接 FiiO KA15 測試。FiiO Music 以獨佔模式（usbfs）拿走 DAC 後，音效卡會從系統消失；強制停止 FiiO Music 後，介面立即還給 `snd-usb-audio`，不必重插，其他程式接著能以 44.1k～768k 的音源播放（系統最高送出 384k）。只測過這一台 DAC 和「程式結束」這種釋放方式。
-- **還沒驗證**：長時間的休眠喚醒與播放；用 ASIO 播 DSD128；SELinux 為 enforcing 的裝置。
+- **還沒驗證**：5.15.227 的一般版；FW 1.1.1 原廠模組的實機測試；更長時間（超過 30 分鐘）的休眠喚醒與播放；用 ASIO 播 DSD128；SELinux 為 enforcing 的裝置。
 
 ## 跟進上游
 
@@ -162,33 +167,34 @@ scripts/pack.sh dist-ksu/Image
 
 寫入 boot 後，從 KernelSU 的 GitHub Release 安裝和 `KSU_TAG` 同版本的 KernelSU Manager，在 App 裡授權需要 root 的程式。kernel 內建了官方 Manager 的簽章雜湊，只認官方簽署的 App。原本用 APatch 修補過 boot 的話，`/data/adb/ap`、`/data/adb/apd` 會留在裝置上，不影響 KernelSU。
 
-## CPU 深度省電（KernelSU 模組）
+## KernelSU 模組
 
-原廠 vendor 分區的 `/vendor/bin/init.kernel.post_boot-bengal.sh` 在開機最後執行 `configure_performance_parameters`，把 `/sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled` 設成 `Y`（腳本註解：disable low power mode）。這樣 CPU 閒置時只會進入 WFI，不會進入 C3 和 cluster 的深度省電狀態。同一個目錄給另一款 SoC 用的 `-iot` 版腳本，在同一位置寫的是 `N`。這是 vendor 的設定，與 kernel 無關，所以用 KernelSU 模組處理，不改任何分區。
-
-`ksu-modules/m21-deep-idle/` 的 `service.sh` 會等到 `vendor.post_boot.parsed=1`（開機腳本跑完），再把 `sleep_disabled` 設回 `N`：
+兩個選用的模組，用來修正原廠 vendor 分區的設定，不改任何分區。需要 KernelSU；安裝方式相同：
 
 ```bash
-(cd ksu-modules/m21-deep-idle && zip -q /tmp/m21-deep-idle.zip module.prop service.sh)
-adb push /tmp/m21-deep-idle.zip /data/local/tmp/
-adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-deep-idle.zip'   # 重開機後生效
+m=m21-deep-idle        # 或 m21-uac-fix
+(cd ksu-modules/$m && zip -q /tmp/$m.zip module.prop service.sh)
+adb push /tmp/$m.zip /data/local/tmp/
+adb shell su -c "'/data/adb/ksud module install /data/local/tmp/$m.zip'"
 ```
 
-也可以在 KernelSU Manager 的「模組」頁安裝同一個 zip。要恢復原廠設定，就在 Manager 停用或移除模組，再重開機。
+也可以在 KernelSU Manager 的「模組」頁安裝同一個 zip。安裝、啟用、停用或移除都要**重開機後才生效**；要恢復原廠行為，就停用或移除模組。
+
+### CPU 深度省電（`m21-deep-idle`）
+
+原廠的 `/vendor/bin/init.kernel.post_boot-bengal.sh` 在開機最後執行 `configure_performance_parameters`，把 `/sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled` 設成 `Y`（腳本註解：disable low power mode）。這樣 CPU 閒置時只會進入 WFI，不會進入 C3 和 cluster 的深度省電狀態。同一個目錄給另一款 SoC 用的 `-iot` 版腳本，在同一位置寫的是 `N`。
+
+模組的 `service.sh` 會等到 `vendor.post_boot.parsed=1`（開機腳本跑完），再把 `sleep_disabled` 設回 `N`。用 root 讀取這個檔案可以確認有沒有生效：`0` 是已開啟深度省電，`1` 是仍然關閉。
+
+這個模組只影響系統運作中的 CPU 閒置狀態。整台裝置的休眠（suspend）是 Android 和 kernel 內建的，和它無關。
 
 實測（播放 DSD，關螢幕，拔掉 USB，每段 3 分 40 秒，依序為開／關／開）：平均電流 328.7 mA／340.0 mA／325.5 mA，開啟後約少 13 mA（約 4%）；大部分耗電來自 DAC 與耳機放大器，所以省得不多。開啟後試聽 DSD 與高取樣率 PCM，沒有雜音或斷續；重開機後模組自動套用，CPU 正常進入 C3。休眠喚醒、藍牙與 USB DAC 輸出還沒做長時間測試。
 
-## USB DAC 模式（KernelSU 模組）
+### USB DAC 模式（`m21-uac-fix`）
 
 在 M21 上切到 USB DAC 模式時，原廠的 `/vendor/etc/init/hw/init.fiio.usb.rc` 會停掉 adbd，刪掉 USB gadget 設定裡名為 `f1`～`f9` 的連結，加入 UAC2，再重新啟用 USB。但 Android 的 USB gadget HAL 建立的連結叫 `function0`、`function1`（MTP 和 adb），沒有被刪掉。重新啟用時要連同已經停掉的 adb 一起綁定，所以失敗（dmesg：`failed to start g1: -19`），電腦看不到 M21，畫面停在「等待連接」。
 
-`ksu-modules/m21-uac-fix/` 的 `service.sh` 每 2 秒檢查一次：`sys.usb.config` 變成 `uac2` 而 USB 沒有啟用時，刪掉殘留的 `function*` 連結並重新啟用 USB，每次切換只處理一次，並寫一行系統 log（標籤 `m21_uac_fix`）。安裝方式和「CPU 深度省電」相同：
-
-```bash
-(cd ksu-modules/m21-uac-fix && zip -q /tmp/m21-uac-fix.zip module.prop service.sh)
-adb push /tmp/m21-uac-fix.zip /data/local/tmp/
-adb shell su -c '/data/adb/ksud module install /data/local/tmp/m21-uac-fix.zip'   # 重開機後生效
-```
+模組的 `service.sh` 每 2 秒檢查一次：`sys.usb.config` 變成 `uac2` 而 USB 沒有啟用時，刪掉殘留的 `function*` 連結並重新啟用 USB，每次切換只處理一次，並寫一行系統 log（標籤 `m21_uac_fix`）。
 
 實測：裝了模組後 Windows 能辨識 M21 的 USB 音訊裝置；搭配補丁 0005（FiiO 的 USB 音訊驅動修改，見指南 2.5 節）可以正常出聲。切回一般模式後 adb 不會自己恢復，要在開發人員選項關掉再打開 USB 偵錯。
 

@@ -393,7 +393,7 @@ class ParsingTests(unittest.TestCase):
             raise v.InputError('missing required modules.dep')
         with patch.object(v, 'scan_root', side_effect=scan), patch.object(v, 'read_bytes', side_effect=read):
             with self.assertRaisesRegex(v.InputError, 'modules.dep'):
-                v.load_inventory({p: p for p in v.PARTS}, 'legacy')
+                v.load_inventory({p: p for p in v.PARTS})
 
     def test_inventory_separates_runtime_blocklists_from_shell_exclusions(self):
         data = {}
@@ -411,7 +411,7 @@ class ParsingTests(unittest.TestCase):
             return [Path(root) / 'demo.ko'], Path(root) / 'modules.load'
         with patch.object(v, 'scan_root', side_effect=scan), patch.object(v, 'read_bytes', side_effect=lambda p: data[key(p)]), \
              patch.object(v.Path, 'exists', lambda p: key(p) in data):
-            inv = v.load_inventory({p: p for p in v.PARTS}, 'legacy')
+            inv = v.load_inventory({p: p for p in v.PARTS})
         vendor, system = inv.stages['vendor_dlkm'], inv.stages['system_dlkm']
         self.assertEqual(vendor.hard_blocked, frozenset(['hard_target']))
         self.assertEqual(vendor.load_excluded, frozenset(['hard_target', 'load_only']))
@@ -903,9 +903,8 @@ class CLITests(unittest.TestCase):
             self.assertEqual(v.main(['candidate.symvers', '--kernel-config', 'candidate.config']), 2)
         self.assertEqual(emit.call_args.args[0]['input_errors'][0]['code'], 'internal_error')
 
-    def test_command_line_errors_missing_config_bad_option_bad_mode(self):
-        for args in (['candidate.symvers'], ['candidate.symvers', '--kernel-config', 'x', '--wrong-option'],
-                     ['candidate.symvers', '--kernel-config', 'x', '--audio-mode', 'invalid']):
+    def test_command_line_errors_missing_config_bad_option(self):
+        for args in (['candidate.symvers'], ['candidate.symvers', '--kernel-config', 'x', '--wrong-option']):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(v.main(args), 2)
 
