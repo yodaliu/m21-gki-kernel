@@ -80,7 +80,7 @@ vendor_patches() {
     printf '  %s\n' "${bad[@]}" >&2
     exit 1
   fi
-  [ "$mode" = write ] && [ ${#changed[@]} -gt 0 ] || return 0
+  [ "$mode" = write ] || return 0
   for f in "${changed[@]}"; do
     t=$(blob "$tree" "$f")
     if [ "$t" = - ]; then rm -f "$w/$f"; continue; fi
@@ -91,8 +91,9 @@ vendor_patches() {
     if [ "$m" = 100755 ]; then chmod +x "$w/$f.m21-new"; else chmod -x "$w/$f.m21-new"; fi
     mv -fT "$w/$f.m21-new" "$w/$f"
   done
+  # recorded even when nothing had to be written, or the next change to the series would look like a local edit
   git -C "$w" diff --name-only --no-renames "$base" "$tree" | while read -r f; do echo "$f $(blob "$tree" "$f")"; done > "$rec"
-  echo "$dir: applied ${#ps[@]} patches (${#changed[@]} files written)"
+  [ ${#changed[@]} -eq 0 ] || echo "$dir: applied ${#ps[@]} patches (${#changed[@]} files written)"
 }
 apply_vendor_patches() { vendor_patches check "$1"; vendor_patches write "$1"; }
 # vendor_patch_link <checkout> <path>: the first symbolic link among <path> and its parent directories, if any
