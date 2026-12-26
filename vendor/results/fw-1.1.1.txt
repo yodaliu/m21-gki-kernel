@@ -3,7 +3,7 @@
 dwc3_msm              IDENTICAL  
 fiio_charger_manager  DIFFERENT  funcs 50/53 same-size, exports =, imports -0/+2, strings -0/+0
 fiio_gpio_key         DIFFERENT  funcs 8/9 same-size, exports =, imports -0/+2, strings -0/+0
-goodix_gt9xx_ts       DIFFERENT  funcs 73/78 same-size, exports =, imports -0/+2, strings -0/+0
-hynitron_touch        DIFFERENT  funcs 196/221 same-size, exports =, imports -0/+1, strings -0/+0
+goodix_gt9xx_ts       DIFFERENT  funcs 71/78 same-size, exports =, imports -0/+3, strings -0/+1
+hynitron_touch        DIFFERENT  funcs 196/221 same-size, exports =, imports -0/+3, strings -0/+1
 snd_usb_audio_qmi     DIFFERENT  funcs 36/40 same-size, exports =, imports -0/+0, strings -0/+0
 SUMMARY: DIFFERENT=5, IDENTICAL=1, total=6

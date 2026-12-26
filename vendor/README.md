@@ -41,7 +41,7 @@ English: [README_EN.md](README_EN.md)
 
 ```bash
 scripts/fetch-vendor-sources.sh            # 抓取並 checkout 到釘選的 commit
-scripts/build-vendor-modules.sh            # 樹內模組約 12 分鐘、techpack 約 25 分鐘（16 核）
+scripts/build-vendor-modules.sh            # 樹內模組約 10 分鐘、techpack 約 5 分鐘（16 核）
 scripts/compare-vendor-modules.py ~/m21-vendor/stock ~/m21-vendor/dist \
     --only vendor/modules/qcom-techpack.list --json cmp.json
 ```
@@ -258,7 +258,7 @@ camera 剩下的差異：11 個 cam_mem_mgr／cam_smmu 函式來自 camera-kerne
 | snd_usb_audio_qmi | 新增一個模組層級的 mutex，串起 USB 拔插、QMI 串流請求和斷線處理；拔除中的音效卡拒絕新串流；停止串流前確認介面還在；`enable_audio_stream()` 出錯時關閉 endpoint 並釋放 autosuspend | `patches/kernel_platform/msm-kernel/0020` | 36/40：只差暫存器配置，以及原廠沒有內聯 `kref_get`、`set_bit` |
 | fiio-charger-manager | `send_charge_type_store` 送出 `USB_PLUG=ON` 前先記錄插入狀態，避免重複通知 | `fiio-modules/power/` | 50/53：`send_charge_type_store` 相同；其餘差異和 1.1.0 相同（標頭位移，以及 BUGS.md 的修正） |
 | fiio_gpio_key | 多了三則按鍵事件 log | `fiio-modules/input/keyboard/` | 8/9：只差 BUGS.md 修正的 remove |
-| goodix_gt9xx_ts | I2C 讀寫、doze、手勢的錯誤訊息改成限速並帶更多資訊；suspend/resume 檢查 irq wake 的回傳值 | `fiio-modules/input/touchscreen/goodix_gt9xx_v281_fiio/` | 73/78：BUGS.md 的修正，加上 1.1.0 已知的 `gtp_get_fw_info` |
+| goodix_gt9xx_ts | I2C 讀寫、doze、手勢的錯誤訊息改成限速並帶更多資訊；suspend/resume 檢查 irq wake 的回傳值 | `fiio-modules/input/touchscreen/goodix_gt9xx_v281_fiio/` | 71/78：BUGS.md 的修正，加上 1.1.0 已知的 `gtp_get_fw_info` |
 | hynitron_touch | 註冊 HOLD 開關通知（`notifier_sw_hold`）：鎖住時放開所有觸點和按鍵、丟棄觸控回報；suspend 放開觸點時加鎖 | `fiio-modules/input/touchscreen/hynitron_cst/` | 196/221（1.1.0 時 196/220）：其餘差異和 1.1.0 相同，加上 BUGS.md 第 13 項的 remove 修正 |
 
 完整結果在 `results/fw-1.1.1.txt`。1.1.1 的 kernel 還改了 FiiO 自己加的 USB 音訊 gadget 程式（`u_audio_iso_complete`），ACK 沒有這段，見 main 的指南 2.4 節。

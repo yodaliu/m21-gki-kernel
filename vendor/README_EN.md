@@ -32,7 +32,7 @@ Chinese version with full detail: [README.md](README.md)
 
 ```bash
 scripts/fetch-vendor-sources.sh      # pinned commits from vendor/SOURCES into ~/m21-vendor (VWORK), ~1.5 GB
-scripts/build-vendor-modules.sh      # [kernel|techpacks|all]; ~12 min in-tree + ~25 min techpacks on 16 cores
+scripts/build-vendor-modules.sh      # [kernel|techpacks|all]; ~10 min in-tree + ~5 min techpacks on 16 cores
 scripts/compare-vendor-modules.py ~/m21-vendor/stock ~/m21-vendor/dist --only vendor/modules/qcom-techpack.list
 ```
 
@@ -238,7 +238,7 @@ The load sequence is described in section 2.2 of [../docs/M21-Kernel-Guide_EN.md
 | snd_usb_audio_qmi | A module-wide mutex covers USB connect/disconnect, QMI stream requests and the disconnect paths; a card being disconnected refuses new streams; a stream disable checks that the interface is still set up; `enable_audio_stream()` closes the endpoints and drops the autosuspend reference on errors | `patches/kernel_platform/msm-kernel/0020` | 36/40: register allocation only, and stock does not inline `kref_get` and `set_bit` |
 | fiio-charger-manager | `send_charge_type_store` records the plug state before sending `USB_PLUG=ON`, so the event is not sent twice | `fiio-modules/power/` | 50/53: `send_charge_type_store` matches; the rest as in 1.1.0 (header offsets, BUGS_EN.md fixes) |
 | fiio_gpio_key | Three more key-event log lines | `fiio-modules/input/keyboard/` | 8/9: only remove, which carries a BUGS_EN.md fix |
-| goodix_gt9xx_ts | I2C, doze and gesture errors are rate-limited and say more; suspend/resume check the irq wake return value | `fiio-modules/input/touchscreen/goodix_gt9xx_v281_fiio/` | 73/78: BUGS_EN.md fixes plus the known `gtp_get_fw_info` difference |
+| goodix_gt9xx_ts | I2C, doze and gesture errors are rate-limited and say more; suspend/resume check the irq wake return value | `fiio-modules/input/touchscreen/goodix_gt9xx_v281_fiio/` | 71/78: BUGS_EN.md fixes plus the known `gtp_get_fw_info` difference |
 | hynitron_touch | Registers for the HOLD switch (`notifier_sw_hold`): while held, all touches and keys are released and touch reports are dropped; suspend releases touches under the report lock | `fiio-modules/input/touchscreen/hynitron_cst/` | 196/221 (196/220 in 1.1.0): the rest as in 1.1.0, plus the fixes of BUGS_EN.md item 13 |
 
 Full results: `results/fw-1.1.1.txt`. The 1.1.1 kernel also changes FiiO's own USB audio gadget code (`u_audio_iso_complete`), which ACK does not have; see section 2.4 of the guide on main.
