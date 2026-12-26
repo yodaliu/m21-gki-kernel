@@ -18,7 +18,7 @@ English: [README_EN.md](README_EN.md)
 | `modules/qcom-techpack.list` | 57 個 techpack（外部模組）模組 |
 | `modules/fiio-private.list` | 36 個原廠沒有公開原始碼的 FiiO/Quectel/第三方晶片模組（已在 `fiio-modules/` 還原） |
 | `patches/kernel_platform/msm-kernel/` | 樹內模組的 patch：6 個上游 commit（0001–0006）＋ 10 個從原廠模組還原的 FiiO/Quectel 修改（0007–0016）＋ camera 需要的 Quectel 標頭（0017）＋ 消除開機 WARNING 的 WALT 修正（0018，見 BUGS.md）＋ FW 1.1.1 的 dwc3、USB 音訊卸載修改（0019–0020） |
-| `patches/vendor/qcom/opensource/<techpack>/` | techpack 的 patch：audio-kernel、bt-kernel、camera-kernel、display-drivers、graphics-kernel、securemsm-kernel、wlan/qcacld-3.0（上游 commit／revert ＋ 還原的 FiiO／Quectel 修改；graphics-kernel 的 0003 是消除開機 WARNING 的修正，見 BUGS.md） |
+| `patches/vendor/qcom/opensource/<techpack>/` | techpack 的 patch：audio-kernel、bt-kernel、camera-kernel、display-drivers、graphics-kernel、securemsm-kernel、wlan/qcacld-3.0（上游 commit／revert ＋ 還原的 FiiO／Quectel 修改；graphics-kernel 的 0003 和 securemsm-kernel 的 0002 分別消除開機和休眠時的 WARNING，見 BUGS.md） |
 | `patches/extract-cert-openssl3.patch` | 讓 msm-kernel 的主機工具 `extract-cert` 能用 OpenSSL 3 建置 |
 | `symvers/` | 外部模組導出的符號與 CRC（只有 ABI 中繼資料）：`fiio-private.symvers` 是 `fiio_primary_modules` 導出給 msm_drm 的 5 個符號；`quectel.symvers` 是 gpiolib-quectel、quectel_cci_driver 導出給 camera 的符號，`quectel-slim.symvers` 是精簡版用的 |
 | `fiio-modules/` | 從原廠 binary 逆向還原的 FiiO 模組原始碼：`primary_modules/`（`fiio_primary_modules`，9 個 .c）、`test/`（4 個除錯／測試模組）、`extcon/`、`codecs/`、`input/`（按鍵、觸控、goodix gt9xx 與 hynitron 觸控、aw95016 GPIO 擴充晶片）、`usb/`（fusb302 與 aw35615 Type-C PD）、`misc/`、`leds/`、`underlay_modules/`、`fiio_config/`、`fpga/`（FPGA 載入與介面）、`board/`（類比板）、`power/`（電量計、充電 IC、電源板、charger manager）、`quectel/`（Quectel 的 gpio 層、CCI 橋接與測試、模組檢查）、`include/linux/`（Quectel 標頭，檔名與行號依原廠 camera.ko 的 DWARF）、`include/fiio/`（共用標頭，結構依原廠 DWARF），共 36 個模組 |
@@ -136,7 +136,7 @@ clang 產生的 `.cfi`、`.llvm.N` 等編譯器符號不列入比較。字串裡
 | techpack | patch | 重建結果 |
 |---|---|---|
 | audio-kernel | revert 82ba6ff（snd card standby 狀態）、revert 92a2717（ion free 加鎖）；FiiO：APM close-all 逾時時改用 `msm_audio_ion_free_fd_data()`，不 unmap ADSP 可能仍在用的 buffer；bengal machine driver 的 FiiO 音訊路由（PRI MI2S RX 接 `fiio_codec`、`qcom,mi2s-master` 時由 SoC 送出 I2S 時脈與 MCLK_2、`qcom,wcd-disabled`、外接喇叭 GPIO 與 `Ext_Spk_Switch` 控制項）；`msm-stub-rx` 播放支援 8–768 kHz 與 DSD_U16_LE／DSD_U32_LE（公開版只到 48 kHz，接 DAC 的 PRI MI2S RX 因此無法播 96 kHz 以上） | 26 個模組全部 IDENTICAL |
-| securemsm-kernel | revert b5f2395（qseecom 32 位元 compat） | 全部 IDENTICAL |
+| securemsm-kernel | revert b5f2395（qseecom 32 位元 compat）；另有 0002：沒有啟用 bus scaling 時，休眠與喚醒不碰它的 timer 和 work，消除休眠時的 WARNING（原廠沒有，見 BUGS.md 第 14 項） | 全部 IDENTICAL（比對時還沒有 0002；加上後 qseecom_dlkm 為 CLOSE，只有休眠與喚醒兩個函式不同） |
 | graphics-kernel | 上游 4d87657（deferred_destroy 空指標修正）、revert 085a050；另有 0003：device link 改為 stateless，消除開機 WARNING（原廠沒有，見 BUGS.md） | msm_kgsl CLOSE（只差 CFI jump table 的編號；比對時還沒有 0003） |
 | qcacld-3.0 | 上游 5a1d5c8（無效頻道的 CSA 改為忽略）、f0b7c74（11BE AP 連線修正）；FiiO/Quectel：RSO stop timer 只在 HO_FAILED 或 RSO_STATUS 成功（notif_params 為 0）時停止並印出 log、漫遊事件 log 加印 notif_params、ROAMING_IN_PROG 時再收到 roam start 不視為錯誤、`read_mac_addr_from_mac_file` 預設改為 1（從 mac 檔讀取 MAC 位址） | qca_cld3_wlan CLOSE（只差 CFI jump table 的編號） |
 | display-drivers | revert 5d6cec2（原廠仍保留這些錯誤 log）、revert a551760（原廠 rotator 不設 `DMA_ATTR_SKIP_CPU_SYNC`）；FiiO：in-cell 觸控面板的 `qcom,platform-tp-reset-gpio` 重置、手勢喚醒時關機不關 reset/disp_en、透過 `fiio_device_register` 取得觸控驅動的 `ts module` 資料 | msm_drm CLOSE（函式大小全部相同，只差 LTO 改名 static 函式的編號） |
@@ -299,7 +299,7 @@ SLIM=1 scripts/build-vendor-modules.sh     # 輸出到 ~/m21-vendor/{out,dist}-s
 | 2026-12-04 | 5.15.223，一般版與精簡版 | 含開機 WARNING 修正（`1c4878d`） | 開機 WARNING 0 個；FiiO Music 播放 DSD、關螢幕後喚醒也正常 |
 | 2026-12-05 | 精簡版＋內建 KernelSU（只換 boot） | 同上 | 310 個模組載入，開機 WARNING 0 個，功能正常 |
 | 2026-12-12、12-24 | 5.15.223，精簡版＋內建 KernelSU | FW 1.1.1 重建模組 | USB DAC 模式接 Windows 能播放並切換取樣率；外接 USB DAC（FiiO KA15）能播放 |
-| 2026-12-26 | 5.15.227，精簡版＋內建 KernelSU | 為 5.15.227 重編的 FW 1.1.1 模組（含 `595baaf` 為止的修正） | 310 個模組載入，開機 WARNING 0 個；觸控、按鍵、HOLD、耳機輸出（含 DSD）、USB DAC 模式、藍牙、Wi-Fi、充電與關螢幕後喚醒正常。深層休眠正常，但每次休眠有一個 `qseecom_dlkm` 的 WARNING（[BUGS.md](BUGS.md) 第 14 項） |
+| 2026-12-26 | 5.15.227，精簡版＋內建 KernelSU | 為 5.15.227 重編的 FW 1.1.1 模組（含 `595baaf` 為止的修正） | 310 個模組載入，開機 WARNING 0 個；觸控、按鍵、HOLD、耳機輸出（含 DSD）、USB DAC 模式、藍牙、Wi-Fi、充電與關螢幕後喚醒正常。深層休眠正常，但每次休眠有一個 `qseecom_dlkm` 的 WARNING（[BUGS.md](BUGS.md) 第 14 項）；同一天換上修正後的模組，休眠 25 次 WARNING 0 個 |
 
 除了 `mmrm_test_module`，寫入的都是重建模組（vendor_boot 259 個、vendor_dlkm 226 個）。更早的逐批替換、執行中卸載和 bug 修正的測試方法與結果見 [BUGS.md](BUGS.md)。
 

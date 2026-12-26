@@ -75,7 +75,7 @@ Verdicts:
 - Projects that manifest does not list (audio, graphics, display, camera, video) use the newest commit before 2023-02-01 on the branch named in `SOURCES`.
 - qcacld-3.0 and qca-wifi-host-cmn: stock reports version `2.0.9.15N`, which is "Release 2.0.9.15N" (cabc600, 2023-01-17) on `wlan-cld3.driver.lnx.2.0.9.r1-rel`; cmn is the last commit before it on `wlan-cmn.driver.lnx.2.0.9.r1-rel` (509b149).
 - graphics is pinned to `aa5e1f9` (2023-01-16), chosen by scoring the branch history on symbols stock has and lacks.
-- `patches/vendor/qcom/opensource/<techpack>/` reverts upstream commits stock lacks, cherry-picks ones it has (original authors kept), and adds the reconstructed FiiO changes; graphics-kernel 0003 is a fix for a boot WARNING (see BUGS_EN.md).
+- `patches/vendor/qcom/opensource/<techpack>/` reverts upstream commits stock lacks, cherry-picks ones it has (original authors kept), and adds the reconstructed FiiO changes; graphics-kernel 0003 and securemsm-kernel 0002 fix a WARNING at boot and one on suspend (see BUGS_EN.md).
 
 **Build-host adjustments** (none change module code):
 
@@ -121,7 +121,7 @@ The other two CLOSE modules: socinfo (error branches of `quec_get_image_version`
 | Techpack | Patches | Rebuilt |
 |---|---|---|
 | audio-kernel | revert 82ba6ff (snd card standby state) and 92a2717 (ion free lock); FiiO: on an APM close-all timeout, drop the fd list with `msm_audio_ion_free_fd_data()` instead of unmapping buffers the ADSP may still use; bengal machine driver routing (PRI MI2S RX to `fiio_codec`, SoC-driven I2S clocks and MCLK_2 with `qcom,mi2s-master`, `qcom,wcd-disabled`, external speaker GPIO and `Ext_Spk_Switch`); `msm-stub-rx` playback takes 8–768 kHz and DSD_U16_LE/DSD_U32_LE (the public source stops at 48 kHz, so the PRI MI2S RX link to the DAC refuses 96 kHz and up) | all 26 IDENTICAL |
-| securemsm-kernel | revert b5f2395 (qseecom 32-bit compat) | all IDENTICAL |
+| securemsm-kernel | revert b5f2395 (qseecom 32-bit compat); plus 0002: without bus scaling, suspend and resume leave its timer and work alone, which removes a WARNING on suspend (not in stock, see item 14 of BUGS_EN.md) | all IDENTICAL (compared before 0002; with it qseecom_dlkm is CLOSE, only the suspend and resume functions differ) |
 | graphics-kernel | upstream 4d87657 (deferred_destroy NULL fix), revert 085a050; plus 0003: a stateless device link that removes a boot WARNING (not in stock, see BUGS_EN.md) | msm_kgsl CLOSE (CFI jump-table numbering only; compared before 0003) |
 | qcacld-3.0 | upstream 5a1d5c8 (ignore CSA to an invalid channel) and f0b7c74 (11BE AP connect fix); FiiO/Quectel: stop the RSO stop timer only on HO_FAILED or a successful RSO_STATUS (notif_params 0), with a log; log notif_params in roam events; a roam start in ROAMING_IN_PROG is not an error; `read_mac_addr_from_mac_file` defaults to 1 (MAC address from the mac file) | qca_cld3_wlan CLOSE (CFI jump-table numbering only) |
 | display-drivers | revert 5d6cec2 (stock keeps these error logs), revert a551760 (stock's rotator does not set `DMA_ATTR_SKIP_CPU_SYNC`); FiiO: in-cell touch reset `qcom,platform-tp-reset-gpio`, keep reset/disp_en on at power off during gesture wake-up, look up the touch driver's `ts module` data through `fiio_device_register` | msm_drm CLOSE (all function sizes match; only the numbering of LTO-renamed static functions differs) |
@@ -279,7 +279,7 @@ SLIM=1 scripts/build-vendor-modules.sh     # outputs to ~/m21-vendor/{out,dist}-
 | 2026-12-04 | 5.15.223, regular and slim | with the boot WARNING fixes (`1c4878d`) | 0 boot WARNINGs; DSD playback in FiiO Music and waking after screen-off also work |
 | 2026-12-05 | slim + built-in KernelSU (only boot replaced) | same | 310 modules load, 0 boot WARNINGs, everything works |
 | 2026-12-12, 12-24 | 5.15.223, slim + built-in KernelSU | rebuilt FW 1.1.1 modules | USB DAC mode plays from Windows and switches sample rates; an external USB DAC (FiiO KA15) plays |
-| 2026-12-26 | 5.15.227, slim + built-in KernelSU | FW 1.1.1 modules rebuilt for 5.15.227 (with the fixes up to `595baaf`) | 310 modules load, 0 boot WARNINGs; touch, keys, HOLD, headphone output (including DSD), USB DAC mode, Bluetooth, Wi-Fi, charging and waking after screen-off work. Deep suspend works, but each suspend logs one WARNING from `qseecom_dlkm` (item 14 of [BUGS_EN.md](BUGS_EN.md)) |
+| 2026-12-26 | 5.15.227, slim + built-in KernelSU | FW 1.1.1 modules rebuilt for 5.15.227 (with the fixes up to `595baaf`) | 310 modules load, 0 boot WARNINGs; touch, keys, HOLD, headphone output (including DSD), USB DAC mode, Bluetooth, Wi-Fi, charging and waking after screen-off work. Deep suspend works, but each suspend logs one WARNING from `qseecom_dlkm` (item 14 of [BUGS_EN.md](BUGS_EN.md)); with the fixed module, flashed the same day, 25 suspends log 0 WARNINGs |
 
 Every module written except `mmrm_test_module` was a rebuilt one (259 in vendor_boot, 226 in vendor_dlkm). The earlier tests (replacing modules batch by batch, unloading at runtime, the bug fixes) and how they were done are in [BUGS_EN.md](BUGS_EN.md).
 

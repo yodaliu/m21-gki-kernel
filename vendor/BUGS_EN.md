@@ -1,6 +1,6 @@
 # Known bugs in the stock FiiO modules
 
-Problems found while reconstructing the 36 FiiO/Quectel private modules of FW 1.1.0 (`fiio-modules/`), by comparing the stock binaries and by testing on the device. The reconstruction first kept the stock behaviour on purpose; these bugs are fixed in commit `236abe0`, items 10 and 11 being found while testing the fixes on the device; item 12 and two boot WARNINGs in Qualcomm modules are fixed in `1c4878d` ; item 13 was found and fixed in a later static review (the stock modules still have them all). Each item says what was fixed, or that it was not. See "Device test after the fixes" for the results.
+Problems found while reconstructing the 36 FiiO/Quectel private modules of FW 1.1.0 (`fiio-modules/`), by comparing the stock binaries and by testing on the device. The reconstruction first kept the stock behaviour on purpose; these bugs are fixed in commit `236abe0`, items 10 and 11 being found while testing the fixes on the device; item 12 and two boot WARNINGs in Qualcomm modules are fixed in `1c4878d`; item 13 was found and fixed in a later static review; item 14, in a Qualcomm module, was found while testing deep suspend (the stock modules still have them all). Each item says what was fixed, or that it was not. See "Device test after the fixes" for the results.
 
 Chinese version: [BUGS.md](BUGS.md)
 
@@ -143,7 +143,7 @@ This is in Qualcomm's public source, and the rebuilt module compares as IDENTICA
 
 Static review also found that if `clk_access_cnt` is not 0 at suspend, `qseecom_resume()` calls `mod_timer()` on the uninitialised timer and hits `BUG_ON(!timer->function)`. This has not happened in testing.
 
-**Not fixed yet.**
+**Fixed (`patches/vendor/qcom/opensource/securemsm-kernel/0002`)**: like every other user, check `support_bus_scaling` first and leave the timer and the work alone without it. The clocks are still turned off on suspend and back on on resume. Device test on 2026-12-26: 25 suspends in about 10 minutes with the screen off, 0 WARNINGs, and it woke up normally.
 
 ## Device test after the fixes
 

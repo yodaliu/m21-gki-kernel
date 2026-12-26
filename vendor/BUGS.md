@@ -1,6 +1,6 @@
 # 原廠 FiiO 模組的已知 bug
 
-還原 FW 1.1.0 的 36 個 FiiO/Quectel 私有模組（`fiio-modules/`）時，對照原廠 binary 和上機測試找到的問題。還原版原本刻意保留原廠行為，這些 bug 已在 commit `236abe0` 一次修正，其中第 10、11 項是修正後上機測試時才找到的；第 12 項和 Qualcomm 模組的兩個開機 WARNING 在 `1c4878d` 修正，第 13 項是之後的靜態審查找到並修正的（原廠模組仍有這些 bug）；每一項標出修正內容，沒修的也註明。修正後的上機結果見「修正後的上機實測」。
+還原 FW 1.1.0 的 36 個 FiiO/Quectel 私有模組（`fiio-modules/`）時，對照原廠 binary 和上機測試找到的問題。還原版原本刻意保留原廠行為，這些 bug 已在 commit `236abe0` 一次修正，其中第 10、11 項是修正後上機測試時才找到的；第 12 項和 Qualcomm 模組的兩個開機 WARNING 在 `1c4878d` 修正，第 13 項是之後的靜態審查找到並修正的；第 14 項是 Qualcomm 模組的問題，測試深層休眠時找到（原廠模組仍有這些 bug）；每一項標出修正內容，沒修的也註明。修正後的上機結果見「修正後的上機實測」。
 
 English: [BUGS_EN.md](BUGS_EN.md)
 
@@ -143,7 +143,7 @@ Qualcomm 的公開原始碼就有這個問題，重建版和原廠模組比對�
 
 靜態審查另外發現：如果休眠時 `clk_access_cnt` 不為 0，`qseecom_resume()` 會對未初始化的 timer 呼叫 `mod_timer()`，觸發 `BUG_ON(!timer->function)`。實測沒有發生過。
 
-**還沒修正。**
+**已修正（`patches/vendor/qcom/opensource/securemsm-kernel/0002`）**：和其他使用處一樣，先檢查 `support_bus_scaling`，沒有啟用就不碰這個 timer 和 work。休眠時關閉、喚醒時重新開啟時脈的流程不變。2026-12-26 上機測試：關螢幕約 10 分鐘進入休眠 25 次，WARNING 0 個，之後喚醒正常。
 
 ## 修正後的上機實測
 
