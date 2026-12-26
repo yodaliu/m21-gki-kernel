@@ -1,8 +1,4 @@
-dist/
-dist-slim/
-dist-ksu/
-dist-slim-ksu/
-dist*-thin/
+dist*/
 *.img
 Image
 *.log

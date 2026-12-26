@@ -8,7 +8,7 @@ Nothing is mounted, built, patched, or executed; only --json writes a report.
 
 Usage:
   python3 verify-all-modules.py --kernel-config out/.config \
-      out/vmlinux.symvers [other/Module.symvers ...] --audio-mode legacy \
+      out/vmlinux.symvers [other/Module.symvers ...] \
       --json verification.json
 One --kernel-config applies to all candidates; repeat it once per candidate
 when their configs differ. Original symvers positional arguments and module
@@ -625,7 +625,7 @@ def scan_root(root):
     return kos, loads[0]
 
 
-def load_inventory(roots, audio_mode):
+def load_inventory(roots):
     scans = {part: scan_root(roots[part]) for part in PARTS}
     modules = [parse_module(read_bytes(path), str(path), part)
                for part in PARTS for path in scans[part][0]]
@@ -655,8 +655,7 @@ def load_inventory(roots, audio_mode):
                 exclusion_sources.append(str(block_file))
         extra_files = []
         if part == 'vendor_dlkm':
-            audio = 'ar' if audio_mode == 'audioreach' else 'legacy'
-            extra_files.append(load_file.parent / f'modules.audio.{audio}.blocklist')
+            extra_files.append(load_file.parent / 'modules.audio.legacy.blocklist')
         if part == 'system_dlkm':
             extra_files.append(vendor_dir / 'system_dlkm.modules.blocklist')
         for path in extra_files:
@@ -1166,7 +1165,6 @@ def build_parser():
                         help='one shared config, or repeat once per positional candidate')
     for part in PARTS:
         parser.add_argument('--' + part.replace('_', '-') + '-root', default=DEFAULT_ROOTS[part], metavar='DIR')
-    parser.add_argument('--audio-mode', choices=('legacy', 'audioreach'), default='legacy')
     parser.add_argument('--json', metavar='PATH', help='write structured report; input files may not be overwritten')
     return parser
 
@@ -1201,7 +1199,7 @@ def main(argv=None):
     report = {'schema_version': 2, 'status': 'ERROR', 'exit_code': 2,
               'scope': {'architecture': 'AArch64 ELF64 LE Linux 5.15 MODVERSIONS, absolute CRCs',
                         'runtime_not_simulated': True, 'parallel_vendor_system_assume_other_ready': False,
-                        'signature_policy_supported': 'MODULE_SIG=n only', 'audio_mode': args.audio_mode},
+                        'signature_policy_supported': 'MODULE_SIG=n only'},
               'input_errors': [], 'candidates': []}
     protected_inputs = set()
     try:
@@ -1209,7 +1207,7 @@ def main(argv=None):
         protected_inputs.add(str(Path(__file__).resolve()))
         require(len(args.kernel_config) in (1, len(args.symvers)), 'provide one shared --kernel-config or one per candidate')
         roots = {part: getattr(args, part + '_root') for part in PARTS}
-        inventory = load_inventory(roots, args.audio_mode)
+        inventory = load_inventory(roots)
         report['inventory'] = inventory_report(inventory)
         protected_inputs.update(str(Path(m.path).resolve()) for m in inventory.modules)
         protected_inputs.update(str(Path(p).resolve()) for stage in inventory.stages.values() for p in stage.sources)

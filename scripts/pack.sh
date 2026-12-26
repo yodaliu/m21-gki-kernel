@@ -1,7 +1,7 @@
 #!/bin/bash
 # Package a kernel Image into a FiiO M21 boot.img (header v4, kernel only, AVB hash footer like stock FW 1.1.1).
 #
-# Usage:  ./pack.sh [Image] [output.img]
+# Usage:  scripts/pack.sh [Image] [output.img]
 #   Image       default: <repo>/dist/Image (from scripts/build.sh)
 #   output.img  default: <repo>/dist/M21-boot-<kernelrelease>.img
 # Environment (optional):
