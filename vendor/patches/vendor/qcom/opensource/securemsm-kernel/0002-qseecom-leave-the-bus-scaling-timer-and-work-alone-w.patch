@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Claude Opus 5.6" <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 16:52:45 +0800
+Subject: [PATCH] qseecom: leave the bus scaling timer and work alone when
+ unused
+
+qseecom_init_bus() sets up bw_scale_down_timer and bw_inactive_req_ws only
+when the device tree has qcom,support-bus-scaling.  The M21 does not have
+it, but qseecom_suspend() cancels both anyway, so every system suspend hits
+WARN_ON(!work->func) in __flush_work().  qseecom_resume() would also arm
+the timer if a clock vote was held across suspend, and mod_timer() on a
+timer without a function is a BUG().
+
+Every other user checks support_bus_scaling first; do the same here.  With
+bus scaling nothing changes.  Without it, the clocks are still turned off
+on suspend and on again on resume, and their votes are dropped by
+qsee_disable_clock_vote(), not by the timer.
+---
+ qseecom/qseecom.c | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/qseecom/qseecom.c b/qseecom/qseecom.c
+index 760b1ec..b796575 100644
+--- a/qseecom/qseecom.c
++++ b/qseecom/qseecom.c
+@@ -9730,12 +9730,15 @@ static int qseecom_suspend(struct platform_device *pdev, pm_message_t state)
+ 			clk_disable_unprepare(qclk->ce_bus_clk);
+ 	}
+ 
+-	del_timer_sync(&(qseecom.bw_scale_down_timer));
++	/* the timer and the work only exist with bus scaling, see qseecom_init_bus() */
++	if (qseecom.support_bus_scaling)
++		del_timer_sync(&(qseecom.bw_scale_down_timer));
+ 	qseecom.timer_running = false;
+ 
+ 	mutex_unlock(&clk_access_lock);
+ 	mutex_unlock(&qsee_bw_mutex);
+-	cancel_work_sync(&qseecom.bw_inactive_req_ws);
++	if (qseecom.support_bus_scaling)
++		cancel_work_sync(&qseecom.bw_inactive_req_ws);
+ 
+ 	return 0;
+ }
+@@ -9793,7 +9796,8 @@ static int qseecom_resume(struct platform_device *pdev)
+ 		}
+ 	}
+ 
+-	if (qclk->clk_access_cnt || qseecom.cumulative_mode) {
++	if (qseecom.support_bus_scaling &&
++	    (qclk->clk_access_cnt || qseecom.cumulative_mode)) {
+ 		qseecom.bw_scale_down_timer.expires = jiffies +
+ 			msecs_to_jiffies(QSEECOM_SEND_CMD_CRYPTO_TIMEOUT);
+ 		mod_timer(&(qseecom.bw_scale_down_timer),
