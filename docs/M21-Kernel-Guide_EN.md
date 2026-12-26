@@ -48,7 +48,7 @@ All manual commands for Sections 5–7 are written out, so you can do each step 
 
 | Item | Details |
 |---|---|
-| Kernel source | ACK development branch `android13-5.15`, commit `a46dd4fc014978d9b0555bef8f82137db21bf1e0` (Linux 5.15.227, KMI generation 8), recorded in the repository's `UPSTREAM`. The debugging in Section 8 was done on the earlier `3540cf72` (5.15.220); its conclusions still apply |
+| Kernel source | ACK development branch `android13-5.15`, commit `f0804c70c8ba1d2b6e84a49c7d7c0e04be05e37b` (Linux 5.15.227, KMI generation 8), recorded in the repository's `UPSTREAM`. The debugging in Section 8 was done on the earlier `3540cf72` (5.15.220); its conclusions still apply |
 | Compiler | AOSP prebuilt clang r450784e (clang 14.0.7), the same as stock |
 | Config | Based on the stock `/proc/config.gz`, with `MODULE_SIG` and `TRIM_UNUSED_KSYMS` disabled and **`CONFIG_I2C_GPIO=y` enabled**; NTFS (read-only) and the Quectel information driver are built in, as in stock |
 | Source patches | Numbered like the files in `patches/`; ① is no longer needed (see Section 5). ② Restore non-namespaced exports for `kernel_read`, `kernel_write`, and `filp_open` (matching stock) ③ `gpio_keys.c`: FiiO key handling ④ (optional) `drivers/Kconfig`, `drivers/Makefile`: hook for built-in KernelSU ⑤–⑪ FiiO's other changes to the kernel itself (see Section 2.5) |
@@ -235,7 +235,7 @@ Two other ways to obtain it produce exactly the same result:
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common a46dd4fc014978d9b0555bef8f82137db21bf1e0
+git fetch --depth 1 https://android.googlesource.com/kernel/common f0804c70c8ba1d2b6e84a49c7d7c0e04be05e37b
 git checkout -q --detach FETCH_HEAD
 git am ~/m21-gki-kernel/patches/*.patch
 ```
@@ -401,7 +401,7 @@ fastboot boot m21-boot.img               # Loads into RAM only; rebooting return
 First set `$expect` to this build's full version string: the output of `make -s kernelrelease` in WSL, or the `release:` printed by `scripts/pack.sh`.
 
 ```powershell
-$expect = '5.15.227-m21-android13-8-g8aa9e1283801'   # Replace with this build's version string
+$expect = '5.15.227-m21-android13-8-g7d470fe8ca31'   # Replace with this build's version string
 $deadline = (Get-Date).AddSeconds(180); $result = 'TIMEOUT'
 while ((Get-Date) -lt $deadline) {
   if ((fastboot devices) -match 'fastboot') { $result = 'BACK_IN_FASTBOOT'; break }

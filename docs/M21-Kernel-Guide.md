@@ -48,7 +48,7 @@ WSL2 預設看不到 USB 裝置，所以 adb 和 fastboot 一律在 Windows 執�
 
 | 項目 | 內容 |
 |---|---|
-| kernel 源碼 | ACK 開發分支 `android13-5.15`，commit `a46dd4fc014978d9b0555bef8f82137db21bf1e0`（Linux 5.15.227，KMI generation 8），記錄在 repo 的 `UPSTREAM`。第 8 節的除錯是在較早的 `3540cf72`（5.15.220）上做的，結論同樣適用 |
+| kernel 源碼 | ACK 開發分支 `android13-5.15`，commit `f0804c70c8ba1d2b6e84a49c7d7c0e04be05e37b`（Linux 5.15.227，KMI generation 8），記錄在 repo 的 `UPSTREAM`。第 8 節的除錯是在較早的 `3540cf72`（5.15.220）上做的，結論同樣適用 |
 | 編譯器 | AOSP prebuilt clang r450784e（clang 14.0.7），與原廠相同 |
 | config | 以原廠 `/proc/config.gz` 為基底，關閉 `MODULE_SIG`、`TRIM_UNUSED_KSYMS`，**開啟 `CONFIG_I2C_GPIO=y`**，並比照原廠內建 NTFS（唯讀）與 Quectel 資訊驅動 |
 | 源碼補丁 | 編號與 `patches/` 的檔名相同，① 已不需要（見第 5 節）。② `kernel_read`、`kernel_write`、`filp_open` 改回不帶命名空間的導出（與原廠一致） ③ `gpio_keys.c`：FiiO 的按鍵修改 ④（選用）`drivers/Kconfig`、`drivers/Makefile`：內建 KernelSU 的掛勾 ⑤–⑪ FiiO 在 kernel 本體的其他修改（見 2.5 節） |
@@ -235,7 +235,7 @@ head -3 m21-kernel-config.txt     # 應出現 "Linux/arm64 5.15.41 Kernel Config
 
 ```bash
 mkdir -p ~/kernel-common && cd ~/kernel-common && git init -q
-git fetch --depth 1 https://android.googlesource.com/kernel/common a46dd4fc014978d9b0555bef8f82137db21bf1e0
+git fetch --depth 1 https://android.googlesource.com/kernel/common f0804c70c8ba1d2b6e84a49c7d7c0e04be05e37b
 git checkout -q --detach FETCH_HEAD
 git am ~/m21-gki-kernel/patches/*.patch
 ```
@@ -401,7 +401,7 @@ fastboot boot m21-boot.img               # 只載入 RAM，重開機就回到原
 先把 `$expect` 設成這次建置的完整版本字串：也就是 WSL 執行 `make -s kernelrelease` 的輸出，或 `scripts/pack.sh` 印出的 `release:`。
 
 ```powershell
-$expect = '5.15.227-m21-android13-8-g8aa9e1283801'   # 換成你這次建置的版本字串
+$expect = '5.15.227-m21-android13-8-g7d470fe8ca31'   # 換成你這次建置的版本字串
 $deadline = (Get-Date).AddSeconds(180); $result = 'TIMEOUT'
 while ((Get-Date) -lt $deadline) {
   if ((fastboot devices) -match 'fastboot') { $result = 'BACK_IN_FASTBOOT'; break }
